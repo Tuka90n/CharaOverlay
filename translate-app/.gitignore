@@ -1,0 +1,6 @@
+.DS_Store
+*.xcarchive/
+Payload/
+packages/
+xcuserdata/
+build.log

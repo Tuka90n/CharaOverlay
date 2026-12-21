@@ -5,12 +5,36 @@ set -eu
 
 cd "$(dirname "$0")"
 
+if [ -z "${VERSION:-}" ]; then
+  VERSION=$(grep -m1 'MARKETING_VERSION' CharaOverlay.xcodeproj/project.pbxproj | sed -E 's/.*= *([^;]+);.*/\1/')
+fi
 VERSION="${VERSION:-1.0}"
 echo "Using version: $VERSION"
 xcodebuild -version || true
 
-rm -rf CharaOverlay.xcarchive packages
-mkdir -p packages
+# Generate placeholder icons if binary assets are absent (not in repo).
+python3 - <<'PY'
+import os, struct, zlib
+def png(path, size, rgb):
+    if os.path.exists(path):
+        return
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    raw = b''.join(b'\x00' + bytes(rgb) * size for _ in range(size))
+    def chunk(tag, data):
+        c = struct.pack('>I', len(data)) + tag + data
+        return c + struct.pack('>I', zlib.crc32(tag + data) & 0xffffffff)
+    data = (b'\x89PNG\r\n\x1a\n'
+            + chunk(b'IHDR', struct.pack('>IIBBBBB', size, size, 8, 2, 0, 0, 0))
+            + chunk(b'IDAT', zlib.compress(raw))
+            + chunk(b'IEND', b''))
+    open(path, 'wb').write(data)
+png('supports/Assets.xcassets/AppIcon.appiconset/AppIcon.png', 1024, (120, 180, 255))
+png('Resources/icon.png', 180, (120, 180, 255))
+PY
+
+rm -rf CharaOverlay.xcarchive
+PACKAGES_DIR="${PACKAGES_DIR:-packages}"
+mkdir -p "$PACKAGES_DIR"
 
 # Capture the full log; on failure print the error lines and the tail
 # so the cause is visible in the CI step log without downloading it.
@@ -67,8 +91,16 @@ ldid -Ssupports/entitlements.plist "$APP/CharaOverlay"
 rm -rf Payload
 mkdir Payload
 cp -R "$APP" Payload/
-zip -qr "packages/CharaOverlay_${VERSION}.tipa" Payload
+zip -qr "$PACKAGES_DIR/CharaOverlay_${VERSION}.tipa" Payload
 rm -rf Payload
 
-echo "Built packages/CharaOverlay_${VERSION}.tipa"
-ls -lh packages/
+echo "Built $PACKAGES_DIR/CharaOverlay_${VERSION}.tipa"
+ls -lh "$PACKAGES_DIR"/
+
+# Build the separate ScreenTranslate app into the same packages dir.
+if [ -d translate-app ]; then
+  echo "===== Building ScreenTranslate ====="
+  ROOT_PACKAGES="$(pwd)/packages"
+  (cd translate-app && VERSION= PACKAGES_DIR="$ROOT_PACKAGES" bash ./build.sh)
+  ls -lh packages/
+fi

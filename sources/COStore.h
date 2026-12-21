@@ -20,10 +20,6 @@ extern NSString * const COSettingsKeySizePoints;
 extern NSString * const COSettingsKeyOpacity;
 extern NSString * const COSettingsKeyCenterXRatio;
 extern NSString * const COSettingsKeyCenterYRatio;
-extern NSString * const COSettingsKeyTranslateEnabled;
-extern NSString * const COSettingsKeyTranslateSourceLang;
-extern NSString * const COSettingsKeyTranslateButtonXRatio;
-extern NSString * const COSettingsKeyTranslateButtonYRatio;
 
 /// Directory both processes can access. On device this is
 /// /var/mobile/Library/CharaOverlay (the app has the no-sandbox and
