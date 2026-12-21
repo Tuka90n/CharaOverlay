@@ -264,7 +264,7 @@ typedef NS_ENUM(NSInteger, COSection) {
                                 [weakSelf addCharacterWithImageData:png suggestedName:nil];
                             } else {
                                 [weakSelf showAlertWithTitle:@"読み込めませんでした"
-                                                     message:loadError.localizedDescription ?: error.localizedDescription ?: @"画像データを取得できませんでした。"];
+                                                     message:[NSString stringWithFormat:@"%@\n形式: %@", loadError.localizedDescription ?: error.localizedDescription ?: @"画像データを取得できませんでした。", [registered componentsJoinedByString:@", "]]];
                             }
                         });
                     }];
@@ -295,7 +295,7 @@ typedef NS_ENUM(NSInteger, COSection) {
                                 [weakSelf addCharacterWithImageData:png suggestedName:nil];
                             } else {
                                 [weakSelf showAlertWithTitle:@"読み込めませんでした"
-                                                     message:loadError.localizedDescription ?: error.localizedDescription ?: @"画像データを取得できませんでした。"];
+                                                     message:[NSString stringWithFormat:@"%@\n形式: %@", loadError.localizedDescription ?: error.localizedDescription ?: @"画像データを取得できませんでした。", [registered componentsJoinedByString:@", "]]];
                             }
                         });
                     }];
