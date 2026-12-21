@@ -82,6 +82,8 @@ static void SpringBoardLockStatusChanged
 @property (nonatomic, strong) NSDate *loadedImageModified;
 @property (nonatomic, copy) NSString *loadedKind;
 - (void)loadImageAtPath:(NSString *)path kind:(NSString *)kind;
+- (void)setGIFSpeed:(double)speed loopWait:(double)loopWait;
+
 - (void)setAnimationRunning:(BOOL)running;
 - (void)stopAnimation;
 @end
@@ -92,6 +94,8 @@ static void SpringBoardLockStatusChanged
     NSUInteger _frameIndex;
     NSTimer *_frameTimer;
     BOOL _animationRunning;
+    double _gifSpeed;
+    double _gifLoopWait;
 }
 
 - (instancetype)initWithFrame:(CGRect)frame
@@ -99,6 +103,8 @@ static void SpringBoardLockStatusChanged
     self = [super initWithFrame:frame];
     if (self) {
         _imageAspect = 1.0;
+        _gifSpeed = 1.0;
+        _gifLoopWait = 0;
         self.backgroundColor = [UIColor clearColor];
         self.opaque = NO;
         self.userInteractionEnabled = YES;
@@ -206,6 +212,24 @@ static void SpringBoardLockStatusChanged
     }
 }
 
+- (void)setGIFSpeed:(double)speed loopWait:(double)loopWait
+{
+    speed = MAX(0.25, MIN(3.0, speed > 0 ? speed : 1.0));
+    loopWait = MAX(0.0, MIN(10.0, loopWait));
+    if (fabs(speed - _gifSpeed) < 0.001 && fabs(loopWait - _gifLoopWait) < 0.001) {
+        return;
+    }
+    _gifSpeed = speed;
+    _gifLoopWait = loopWait;
+    // Restart the pending frame timer so the new timing applies now
+    // (e.g. while dragging the settings sliders).
+    if (_animationRunning && _frames.count > 1) {
+        [_frameTimer invalidate];
+        _frameTimer = nil;
+        [self scheduleNextFrame];
+    }
+}
+
 - (void)setAnimationRunning:(BOOL)running
 {
     if (running == _animationRunning && (!running || _frameTimer != nil || _frames.count <= 1)) {
@@ -231,7 +255,13 @@ static void SpringBoardLockStatusChanged
     if (!_animationRunning || _frames.count <= 1) {
         return;
     }
-    NSTimeInterval delay = _frameDelays[_frameIndex].doubleValue;
+    NSTimeInterval delay = _frameDelays[_frameIndex].doubleValue / _gifSpeed;
+    if (delay < 0.02) {
+        delay = 0.02;
+    }
+    if (_frameIndex == _frames.count - 1) {
+        delay += _gifLoopWait; // hold the last frame before looping
+    }
     __weak COCharacterView *weakSelf = self;
     _frameTimer = [NSTimer scheduledTimerWithTimeInterval:delay
                                                   repeats:NO
@@ -446,6 +476,8 @@ static void SpringBoardLockStatusChanged
             view.loadedImageModified = modified;
             [view loadImageAtPath:imagePath kind:kind];
         }
+        [view setGIFSpeed:[character[@"gifSpeed"] doubleValue]
+                 loopWait:[character[@"gifLoopWait"] doubleValue]];
         // Keep z-order following the character list order.
         [_rootView bringSubviewToFront:view];
     }

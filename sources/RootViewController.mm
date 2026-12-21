@@ -42,8 +42,12 @@ typedef NS_ENUM(NSInteger, COSection) {
     UISwitch *_touchThroughSwitch;
     UISlider *_sizeSlider;
     UISlider *_opacitySlider;
+    UISlider *_gifSpeedSlider;
+    UISlider *_gifLoopWaitSlider;
     UILabel *_sizeValueLabel;
     UILabel *_opacityValueLabel;
+    UILabel *_gifSpeedValueLabel;
+    UILabel *_gifLoopWaitValueLabel;
 }
 
 + (void)setShouldToggleHUDAfterLaunch:(BOOL)flag
@@ -219,6 +223,8 @@ typedef NS_ENUM(NSInteger, COSection) {
             @"centerYRatio": @(MIN(0.9, 0.65 + offset * 0.5)),
             @"sizePoints": strongSelf->_settings[COSettingsKeySizePoints] ?: @180,
             @"opacity": strongSelf->_settings[COSettingsKeyOpacity] ?: @1.0,
+            @"gifSpeed": @1.0,
+            @"gifLoopWait": @0,
         } mutableCopy];
         [characters addObject:entry];
         strongSelf->_settings[COSettingsKeyCharacters] = characters;
@@ -480,6 +486,26 @@ typedef NS_ENUM(NSInteger, COSection) {
     [self saveSettingsAndNotifyHUD];
 }
 
+- (void)gifSpeedSliderChanged:(UISlider *)sender
+{
+    NSMutableDictionary *character = [self selectedCharacterEntry];
+    if (character != nil) {
+        character[@"gifSpeed"] = @(sender.value);
+    }
+    _gifSpeedValueLabel.text = [NSString stringWithFormat:@"%.2fx", sender.value];
+    [self saveSettingsAndNotifyHUD];
+}
+
+- (void)gifLoopWaitSliderChanged:(UISlider *)sender
+{
+    NSMutableDictionary *character = [self selectedCharacterEntry];
+    if (character != nil) {
+        character[@"gifLoopWait"] = @(sender.value);
+    }
+    _gifLoopWaitValueLabel.text = [NSString stringWithFormat:@"%.1f秒", sender.value];
+    [self saveSettingsAndNotifyHUD];
+}
+
 - (void)resetPosition
 {
     NSMutableDictionary *character = [self selectedCharacterEntry];
@@ -527,7 +553,7 @@ typedef NS_ENUM(NSInteger, COSection) {
         case COSectionCharacters:
             return @"透過PNG/GIFを登録できます。タップで選択（サイズ・透明度の編集対象）、右のスイッチで表示/非表示（複数同時表示可）、左スワイプで削除。GIFはアニメーションしますがバッテリー消費が増えます。";
         case COSectionDisplay:
-            return @"サイズ・透明度・位置リセットは選択中のキャラに適用されます。タッチ透過をONにするとキャラへのタッチも下のアプリへ通ります。ドラッグで移動したいときはOFFにしてください。";
+            return @"サイズ・透明度・GIF再生速度・ループ待機時間・位置リセットは選択中のキャラに適用されます。タッチ透過をONにするとキャラへのタッチも下のアプリへ通ります。ドラッグで移動したいときはOFFにしてください。";
         case COSectionDanger:
             return @"表示がおかしくなったときは、ここで常駐表示を止められます。";
         case COSectionAbout:
@@ -542,7 +568,7 @@ typedef NS_ENUM(NSInteger, COSection) {
     switch (section) {
         case COSectionStatus: return 3;
         case COSectionCharacters: return [_settings[COSettingsKeyCharacters] count] + 2;
-        case COSectionDisplay: return 4;
+        case COSectionDisplay: return 6;
         case COSectionDanger: return 1;
         case COSectionAbout: return 1;
         default: return 0;
@@ -649,7 +675,40 @@ typedef NS_ENUM(NSInteger, COSection) {
                 cell.accessoryView = _opacitySlider;
                 _opacityValueLabel = cell.detailTextLabel;
                 _opacityValueLabel.text = [NSString stringWithFormat:@"%.0f%%", _opacitySlider.value * 100];
-            } else if (indexPath.row == 2) {
+            } else if (indexPath.row == 2 || indexPath.row == 3) {
+                NSMutableDictionary *selected = [self selectedCharacterEntry];
+                BOOL isGIF = selected != nil &&
+                    [COCharacterKind(selected) isEqualToString:@"gif"];
+                BOOL isSpeed = indexPath.row == 2;
+                cell.textLabel.text = isSpeed ? @"GIF再生速度" : @"ループ待機時間";
+                UISlider *slider = [[UISlider alloc] initWithFrame:CGRectMake(0, 0, 160, 31)];
+                slider.enabled = isGIF;
+                if (isSpeed) {
+                    slider.minimumValue = 0.25;
+                    slider.maximumValue = 3.0;
+                    slider.value = selected[@"gifSpeed"] != nil
+                        ? [selected[@"gifSpeed"] floatValue] : 1.0f;
+                    [slider addTarget:self
+                               action:@selector(gifSpeedSliderChanged:)
+                     forControlEvents:UIControlEventValueChanged];
+                    _gifSpeedSlider = slider;
+                    _gifSpeedValueLabel = cell.detailTextLabel;
+                    _gifSpeedValueLabel.text = isGIF
+                        ? [NSString stringWithFormat:@"%.2fx", slider.value] : @"GIFのみ";
+                } else {
+                    slider.minimumValue = 0;
+                    slider.maximumValue = 10;
+                    slider.value = [selected[@"gifLoopWait"] floatValue];
+                    [slider addTarget:self
+                               action:@selector(gifLoopWaitSliderChanged:)
+                     forControlEvents:UIControlEventValueChanged];
+                    _gifLoopWaitSlider = slider;
+                    _gifLoopWaitValueLabel = cell.detailTextLabel;
+                    _gifLoopWaitValueLabel.text = isGIF
+                        ? [NSString stringWithFormat:@"%.1f秒", slider.value] : @"GIFのみ";
+                }
+                cell.accessoryView = slider;
+            } else if (indexPath.row == 4) {
                 cell.textLabel.text = @"タッチ透過";
                 _touchThroughSwitch = [[UISwitch alloc] init];
                 _touchThroughSwitch.on = [_settings[COSettingsKeyTouchThrough] boolValue];
@@ -732,7 +791,7 @@ typedef NS_ENUM(NSInteger, COSection) {
             }
             break;
         case COSectionDisplay:
-            if (indexPath.row == 3) {
+            if (indexPath.row == 5) {
                 [self resetPosition];
             }
             break;

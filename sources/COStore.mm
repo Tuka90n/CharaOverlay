@@ -131,6 +131,14 @@ NSMutableDictionary *COLoadSettings(void)
         if (character[@"opacity"] == nil) {
             character[@"opacity"] = settings[COSettingsKeyOpacity] ?: @1.0;
         }
+        // v1.3.0 per-character GIF playback settings.
+        double gifSpeed = [character[@"gifSpeed"] doubleValue];
+        if (character[@"gifSpeed"] == nil || gifSpeed <= 0) {
+            gifSpeed = 1.0;
+        }
+        character[@"gifSpeed"] = @(MAX(0.25, MIN(3.0, gifSpeed)));
+        double gifLoopWait = [character[@"gifLoopWait"] doubleValue];
+        character[@"gifLoopWait"] = @(MAX(0.0, MIN(10.0, gifLoopWait)));
         [normalized addObject:character];
     }
     settings[COSettingsKeyCharacters] = normalized;
