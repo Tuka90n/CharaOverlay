@@ -243,11 +243,6 @@
 			path = KIF;
 			sourceTree = "<group>";
 		};
-			isa = PBXGroup;
-			children = (
-			);
-			sourceTree = "<group>";
-		};
 		CC711D652B5BF6B7007235A6 /* headers */ = {
 			isa = PBXGroup;
 			children = (
@@ -604,7 +599,7 @@
 				GCC_WARN_UNINITIALIZED_AUTOS = YES_AGGRESSIVE;
 				GCC_WARN_UNUSED_FUNCTION = YES;
 				GCC_WARN_UNUSED_VARIABLE = YES;
-				HEADER_SEARCH_PATHS = ("$(PROJECT_DIR)/headers", "$(PROJECT_DIR)/sources", "$(PROJECT_DIR)/sources/KIF");
+				HEADER_SEARCH_PATHS = ("$(PROJECT_DIR)/headers", "$(PROJECT_DIR)/sources", "$(PROJECT_DIR)/sources/KIF", );
 				IPHONEOS_DEPLOYMENT_TARGET = 16.0;
 				LOCALIZATION_PREFERS_STRING_CATALOGS = YES;
 				MARKETING_VERSION = 1.0;
@@ -665,7 +660,7 @@
 				GCC_WARN_UNINITIALIZED_AUTOS = YES_AGGRESSIVE;
 				GCC_WARN_UNUSED_FUNCTION = YES;
 				GCC_WARN_UNUSED_VARIABLE = YES;
-				HEADER_SEARCH_PATHS = ("$(PROJECT_DIR)/headers", "$(PROJECT_DIR)/sources", "$(PROJECT_DIR)/sources/KIF");
+				HEADER_SEARCH_PATHS = ("$(PROJECT_DIR)/headers", "$(PROJECT_DIR)/sources", "$(PROJECT_DIR)/sources/KIF", );
 				IPHONEOS_DEPLOYMENT_TARGET = 16.0;
 				LOCALIZATION_PREFERS_STRING_CATALOGS = YES;
 				MARKETING_VERSION = 1.0;
