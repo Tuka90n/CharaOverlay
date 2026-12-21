@@ -209,7 +209,7 @@ BOOL CODataIsGIF(NSData *data)
     if (data.length < 6) {
         return NO;
     }
-    const unsigned char *bytes = data.bytes;
+    const unsigned char *bytes = (const unsigned char *)data.bytes;
     return memcmp(bytes, "GIF87a", 6) == 0 || memcmp(bytes, "GIF89a", 6) == 0;
 }
 
