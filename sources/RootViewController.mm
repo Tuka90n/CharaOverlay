@@ -399,6 +399,17 @@ typedef NS_ENUM(NSInteger, COSection) {
 {
     _settings[COSettingsKeyTouchThrough] = @(sender.isOn);
     [self saveSettingsAndNotifyHUD];
+    // _ignoresHitTest is only consulted when the HUD window is
+    // registered with SpringBoard (upstream TrollSpeed likewise
+    // requires a restart for passthrough changes), so restart the
+    // HUD process to apply the new mode.
+    if (IsHUDEnabled()) {
+        SetHUDEnabled(NO);
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.8 * NSEC_PER_SEC)),
+                       dispatch_get_main_queue(), ^{
+            SetHUDEnabled(YES);
+        });
+    }
 }
 
 - (void)sizeSliderChanged:(UISlider *)sender
