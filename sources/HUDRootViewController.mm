@@ -82,7 +82,7 @@ static void SpringBoardLockStatusChanged
 @property (nonatomic, strong) NSDate *loadedImageModified;
 @property (nonatomic, copy) NSString *loadedKind;
 - (void)loadImageAtPath:(NSString *)path kind:(NSString *)kind;
-- (void)setGIFSpeed:(double)speed loopWait:(double)loopWait;
+- (void)setGIFSpeed:(double)speed loopWait:(double)loopWait waitFirstFrame:(BOOL)waitFirstFrame;
 
 - (void)setAnimationRunning:(BOOL)running;
 - (void)stopAnimation;
@@ -96,6 +96,8 @@ static void SpringBoardLockStatusChanged
     BOOL _animationRunning;
     double _gifSpeed;
     double _gifLoopWait;
+    BOOL _gifLoopWaitFirstFrame;
+    BOOL _waitingAtFirstFrame;
 }
 
 - (instancetype)initWithFrame:(CGRect)frame
@@ -105,6 +107,8 @@ static void SpringBoardLockStatusChanged
         _imageAspect = 1.0;
         _gifSpeed = 1.0;
         _gifLoopWait = 0;
+        _gifLoopWaitFirstFrame = NO;
+        _waitingAtFirstFrame = NO;
         self.backgroundColor = [UIColor clearColor];
         self.opaque = NO;
         self.userInteractionEnabled = YES;
@@ -126,6 +130,7 @@ static void SpringBoardLockStatusChanged
 - (void)loadImageAtPath:(NSString *)path kind:(NSString *)kind
 {
     [self stopAnimation];
+    _waitingAtFirstFrame = NO;
     _frames = nil;
     _frameDelays = nil;
     _frameIndex = 0;
@@ -212,15 +217,17 @@ static void SpringBoardLockStatusChanged
     }
 }
 
-- (void)setGIFSpeed:(double)speed loopWait:(double)loopWait
+- (void)setGIFSpeed:(double)speed loopWait:(double)loopWait waitFirstFrame:(BOOL)waitFirstFrame
 {
     speed = MAX(0.25, MIN(3.0, speed > 0 ? speed : 1.0));
     loopWait = MAX(0.0, MIN(10.0, loopWait));
-    if (fabs(speed - _gifSpeed) < 0.001 && fabs(loopWait - _gifLoopWait) < 0.001) {
+    if (fabs(speed - _gifSpeed) < 0.001 && fabs(loopWait - _gifLoopWait) < 0.001 &&
+        waitFirstFrame == _gifLoopWaitFirstFrame) {
         return;
     }
     _gifSpeed = speed;
     _gifLoopWait = loopWait;
+    _gifLoopWaitFirstFrame = waitFirstFrame;
     // Restart the pending frame timer so the new timing applies now
     // (e.g. while dragging the settings sliders).
     if (_animationRunning && _frames.count > 1) {
@@ -255,12 +262,25 @@ static void SpringBoardLockStatusChanged
     if (!_animationRunning || _frames.count <= 1) {
         return;
     }
-    NSTimeInterval delay = _frameDelays[_frameIndex].doubleValue / _gifSpeed;
-    if (delay < 0.02) {
-        delay = 0.02;
-    }
-    if (_frameIndex == _frames.count - 1) {
-        delay += _gifLoopWait; // hold the last frame before looping
+    // Loop-wait state machine:
+    // - Default: hold the last frame for _gifLoopWait, then loop.
+    // - _gifLoopWaitFirstFrame: after the last frame's own delay, jump
+    //   to frame 0 immediately, hold it for _gifLoopWait, then continue
+    //   from frame 1 (frame 0 is not shown twice).
+    BOOL waiting = _waitingAtFirstFrame;
+    NSTimeInterval delay;
+    if (waiting) {
+        // Currently holding frame 0. If the setting was just turned off
+        // or the wait removed, resume almost immediately.
+        delay = (_gifLoopWaitFirstFrame && _gifLoopWait > 0) ? _gifLoopWait : 0.02;
+    } else {
+        delay = _frameDelays[_frameIndex].doubleValue / _gifSpeed;
+        if (delay < 0.02) {
+            delay = 0.02;
+        }
+        if (_frameIndex == _frames.count - 1 && !_gifLoopWaitFirstFrame) {
+            delay += _gifLoopWait; // hold the last frame before looping
+        }
     }
     __weak COCharacterView *weakSelf = self;
     _frameTimer = [NSTimer scheduledTimerWithTimeInterval:delay
@@ -270,7 +290,18 @@ static void SpringBoardLockStatusChanged
         if (strongSelf == nil || !strongSelf->_animationRunning) {
             return;
         }
-        strongSelf->_frameIndex = (strongSelf->_frameIndex + 1) % strongSelf->_frames.count;
+        if (strongSelf->_waitingAtFirstFrame) {
+            // Wait finished: continue from frame 1.
+            strongSelf->_waitingAtFirstFrame = NO;
+            strongSelf->_frameIndex = 1 % strongSelf->_frames.count;
+        } else if (strongSelf->_frameIndex == strongSelf->_frames.count - 1 &&
+                   strongSelf->_gifLoopWaitFirstFrame && strongSelf->_gifLoopWait > 0) {
+            // Enter loop wait holding frame 0.
+            strongSelf->_frameIndex = 0;
+            strongSelf->_waitingAtFirstFrame = YES;
+        } else {
+            strongSelf->_frameIndex = (strongSelf->_frameIndex + 1) % strongSelf->_frames.count;
+        }
         strongSelf->_imageView.image = strongSelf->_frames[strongSelf->_frameIndex];
         [strongSelf scheduleNextFrame];
     }];
@@ -477,7 +508,8 @@ static void SpringBoardLockStatusChanged
             [view loadImageAtPath:imagePath kind:kind];
         }
         [view setGIFSpeed:[character[@"gifSpeed"] doubleValue]
-                 loopWait:[character[@"gifLoopWait"] doubleValue]];
+                 loopWait:[character[@"gifLoopWait"] doubleValue]
+           waitFirstFrame:[character[@"gifLoopWaitFirstFrame"] boolValue]];
         // Keep z-order following the character list order.
         [_rootView bringSubviewToFront:view];
     }

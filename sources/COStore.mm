@@ -139,6 +139,10 @@ NSMutableDictionary *COLoadSettings(void)
         character[@"gifSpeed"] = @(MAX(0.25, MIN(3.0, gifSpeed)));
         double gifLoopWait = [character[@"gifLoopWait"] doubleValue];
         character[@"gifLoopWait"] = @(MAX(0.0, MIN(10.0, gifLoopWait)));
+        // v1.3.1: hold frame 0 (instead of the last frame) during loop wait.
+        if (character[@"gifLoopWaitFirstFrame"] == nil) {
+            character[@"gifLoopWaitFirstFrame"] = @NO;
+        }
         [normalized addObject:character];
     }
     settings[COSettingsKeyCharacters] = normalized;

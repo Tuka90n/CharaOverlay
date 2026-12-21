@@ -44,6 +44,7 @@ typedef NS_ENUM(NSInteger, COSection) {
     UISlider *_opacitySlider;
     UISlider *_gifSpeedSlider;
     UISlider *_gifLoopWaitSlider;
+    UISwitch *_gifLoopWaitFirstFrameSwitch;
     UILabel *_sizeValueLabel;
     UILabel *_opacityValueLabel;
     UILabel *_gifSpeedValueLabel;
@@ -225,6 +226,7 @@ typedef NS_ENUM(NSInteger, COSection) {
             @"opacity": strongSelf->_settings[COSettingsKeyOpacity] ?: @1.0,
             @"gifSpeed": @1.0,
             @"gifLoopWait": @0,
+            @"gifLoopWaitFirstFrame": @NO,
         } mutableCopy];
         [characters addObject:entry];
         strongSelf->_settings[COSettingsKeyCharacters] = characters;
@@ -506,6 +508,15 @@ typedef NS_ENUM(NSInteger, COSection) {
     [self saveSettingsAndNotifyHUD];
 }
 
+- (void)gifLoopWaitFirstFrameSwitchChanged:(UISwitch *)sender
+{
+    NSMutableDictionary *character = [self selectedCharacterEntry];
+    if (character != nil) {
+        character[@"gifLoopWaitFirstFrame"] = @(sender.isOn);
+    }
+    [self saveSettingsAndNotifyHUD];
+}
+
 - (void)resetPosition
 {
     NSMutableDictionary *character = [self selectedCharacterEntry];
@@ -568,7 +579,7 @@ typedef NS_ENUM(NSInteger, COSection) {
     switch (section) {
         case COSectionStatus: return 3;
         case COSectionCharacters: return [_settings[COSettingsKeyCharacters] count] + 2;
-        case COSectionDisplay: return 6;
+        case COSectionDisplay: return 7;
         case COSectionDanger: return 1;
         case COSectionAbout: return 1;
         default: return 0;
@@ -709,6 +720,21 @@ typedef NS_ENUM(NSInteger, COSection) {
                 }
                 cell.accessoryView = slider;
             } else if (indexPath.row == 4) {
+                NSMutableDictionary *selected = [self selectedCharacterEntry];
+                BOOL isGIF = selected != nil &&
+                    [COCharacterKind(selected) isEqualToString:@"gif"];
+                cell.textLabel.text = @"待機中は最初のフレーム";
+                _gifLoopWaitFirstFrameSwitch = [[UISwitch alloc] init];
+                _gifLoopWaitFirstFrameSwitch.on = [selected[@"gifLoopWaitFirstFrame"] boolValue];
+                _gifLoopWaitFirstFrameSwitch.enabled = isGIF;
+                [_gifLoopWaitFirstFrameSwitch addTarget:self
+                                                  action:@selector(gifLoopWaitFirstFrameSwitchChanged:)
+                                        forControlEvents:UIControlEventValueChanged];
+                cell.accessoryView = _gifLoopWaitFirstFrameSwitch;
+                if (!isGIF) {
+                    cell.detailTextLabel.text = @"GIFのみ";
+                }
+            } else if (indexPath.row == 5) {
                 cell.textLabel.text = @"タッチ透過";
                 _touchThroughSwitch = [[UISwitch alloc] init];
                 _touchThroughSwitch.on = [_settings[COSettingsKeyTouchThrough] boolValue];
@@ -791,7 +817,7 @@ typedef NS_ENUM(NSInteger, COSection) {
             }
             break;
         case COSectionDisplay:
-            if (indexPath.row == 5) {
+            if (indexPath.row == 6) {
                 [self resetPosition];
             }
             break;
