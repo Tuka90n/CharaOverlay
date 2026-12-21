@@ -42,7 +42,7 @@ jobs:
           PY
 
       - name: Build .tipa
-       run: bash ./build.sh
+        run: bash ./build.sh
 
       - name: Upload artifact
         uses: actions/upload-artifact@v4
