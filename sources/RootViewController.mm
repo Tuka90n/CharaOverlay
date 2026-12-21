@@ -254,6 +254,20 @@ typedef NS_ENUM(NSInteger, COSection) {
             dispatch_async(dispatch_get_main_queue(), ^{
                 if (data != nil) {
                     [weakSelf addCharacterWithImageData:data suggestedName:nil];
+                } else if ([provider canLoadObjectOfClass:[UIImage class]]) {
+                    [provider loadObjectOfClass:[UIImage class]
+                              completionHandler:^(__kindof id<NSItemProviderReading> object, NSError *loadError) {
+                        dispatch_async(dispatch_get_main_queue(), ^{
+                            UIImage *image = (UIImage *)object;
+                            NSData *png = image != nil ? UIImagePNGRepresentation(image) : nil;
+                            if (png != nil) {
+                                [weakSelf addCharacterWithImageData:png suggestedName:nil];
+                            } else {
+                                [weakSelf showAlertWithTitle:@"読み込めませんでした"
+                                                     message:loadError.localizedDescription ?: error.localizedDescription ?: @"画像データを取得できませんでした。"];
+                            }
+                        });
+                    }];
                 } else {
                     [weakSelf showAlertWithTitle:@"読み込めませんでした"
                                          message:error.localizedDescription ?: @"画像データを取得できませんでした。"];
@@ -271,6 +285,20 @@ typedef NS_ENUM(NSInteger, COSection) {
                 NSData *data = image != nil ? UIImagePNGRepresentation(image) : nil;
                 if (data != nil) {
                     [weakSelf addCharacterWithImageData:data suggestedName:nil];
+                } else if ([provider canLoadObjectOfClass:[UIImage class]]) {
+                    [provider loadObjectOfClass:[UIImage class]
+                              completionHandler:^(__kindof id<NSItemProviderReading> object, NSError *loadError) {
+                        dispatch_async(dispatch_get_main_queue(), ^{
+                            UIImage *image = (UIImage *)object;
+                            NSData *png = image != nil ? UIImagePNGRepresentation(image) : nil;
+                            if (png != nil) {
+                                [weakSelf addCharacterWithImageData:png suggestedName:nil];
+                            } else {
+                                [weakSelf showAlertWithTitle:@"読み込めませんでした"
+                                                     message:loadError.localizedDescription ?: error.localizedDescription ?: @"画像データを取得できませんでした。"];
+                            }
+                        });
+                    }];
                 } else {
                     [weakSelf showAlertWithTitle:@"読み込めませんでした"
                                          message:error.localizedDescription ?: @"画像データを取得できませんでした。"];
@@ -289,8 +317,8 @@ typedef NS_ENUM(NSInteger, COSection) {
     // by other apps carry unexpected type identifiers and would be
     // greyed out by a UTTypePNG/UTTypeImage-only picker.
     UIDocumentPickerViewController *picker =
-        [[UIDocumentPickerViewController alloc] initForOpeningContentTypes:@[UTTypeImage, UTTypeData]
-                                                                    asCopy:YES];
+        [[UIDocumentPickerViewController alloc] initForOpeningContentTypes:@[UTTypeData]
+                                                                    asCopy:NO];
     picker.delegate = self;
     picker.allowsMultipleSelection = NO;
     [self presentViewController:picker animated:YES completion:nil];
@@ -303,7 +331,11 @@ typedef NS_ENUM(NSInteger, COSection) {
     if (url == nil) {
         return;
     }
+    BOOL scoped = [url startAccessingSecurityScopedResource];
     NSData *data = [NSData dataWithContentsOfURL:url];
+    if (scoped) {
+        [url stopAccessingSecurityScopedResource];
+    }
     NSString *name = [[url lastPathComponent] stringByDeletingPathExtension];
     if (data != nil) {
         [self addCharacterWithImageData:data suggestedName:name];
@@ -523,7 +555,7 @@ typedef NS_ENUM(NSInteger, COSection) {
         }
         case COSectionAbout: {
             cell.textLabel.text = @"バージョン";
-            cell.detailTextLabel.text = @"1.0（初期版）";
+            cell.detailTextLabel.text = [NSString stringWithFormat:@"%@ (%@)", [NSBundle mainBundle].infoDictionary[@"CFBundleShortVersionString"] ?: @"?", [NSBundle mainBundle].infoDictionary[@"CFBundleVersion"] ?: @"?"];
             break;
         }
     }
