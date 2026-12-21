@@ -7,11 +7,15 @@ cd "$(dirname "$0")"
 
 VERSION="${VERSION:-1.0}"
 echo "Using version: $VERSION"
+xcodebuild -version || true
 
 rm -rf CharaOverlay.xcarchive packages
 mkdir -p packages
 
-xcodebuild clean build archive \
+# Capture the full log; on failure print the error lines and the tail
+# so the cause is visible in the CI step log without downloading it.
+set +e
+xcodebuild clean archive \
   -scheme CharaOverlay \
   -project CharaOverlay.xcodeproj \
   -configuration Release \
@@ -22,7 +26,20 @@ xcodebuild clean build archive \
   CODE_SIGNING_REQUIRED=NO \
   CODE_SIGN_IDENTITY="" \
   DEVELOPMENT_TEAM="" \
-  IPHONEOS_DEPLOYMENT_TARGET=16.0
+  VALIDATE_PRODUCT=NO \
+  IPHONEOS_DEPLOYMENT_TARGET=16.0 \
+  > build.log 2>&1
+STATUS=$?
+set -e
+
+if [ "$STATUS" -ne 0 ]; then
+  echo "===== xcodebuild failed (exit $STATUS): error lines =====" >&2
+  grep -n "error:" build.log | head -50 >&2 || true
+  echo "===== last 200 lines of build.log =====" >&2
+  tail -n 200 build.log >&2
+  exit "$STATUS"
+fi
+tail -n 20 build.log
 
 APP="CharaOverlay.xcarchive/Products/Applications/CharaOverlay.app"
 if [ ! -d "$APP" ]; then
@@ -49,3 +66,4 @@ zip -qr "packages/CharaOverlay_${VERSION}.tipa" Payload
 rm -rf Payload
 
 echo "Built packages/CharaOverlay_${VERSION}.tipa"
+ls -lh packages/

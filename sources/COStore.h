@@ -11,6 +11,16 @@
 
 NS_ASSUME_NONNULL_BEGIN
 
+/// Keys of the shared settings dictionary (settings.plist).
+extern NSString * const COSettingsKeyCharacters;
+extern NSString * const COSettingsKeySelectedCharacterID;
+extern NSString * const COSettingsKeyVisible;
+extern NSString * const COSettingsKeyTouchThrough;
+extern NSString * const COSettingsKeySizePoints;
+extern NSString * const COSettingsKeyOpacity;
+extern NSString * const COSettingsKeyCenterXRatio;
+extern NSString * const COSettingsKeyCenterYRatio;
+
 /// Directory both processes can access. On device this is
 /// /var/mobile/Library/CharaOverlay (the app has the no-sandbox and
 /// platform-application entitlements inherited from TrollSpeed, and the

@@ -12,6 +12,15 @@
 
 #import "COStore.h"
 
+NSString * const COSettingsKeyCharacters = @"characters";
+NSString * const COSettingsKeySelectedCharacterID = @"selectedCharacterID";
+NSString * const COSettingsKeyVisible = @"visible";
+NSString * const COSettingsKeyTouchThrough = @"touchThrough";
+NSString * const COSettingsKeySizePoints = @"sizePoints";
+NSString * const COSettingsKeyOpacity = @"opacity";
+NSString * const COSettingsKeyCenterXRatio = @"centerXRatio";
+NSString * const COSettingsKeyCenterYRatio = @"centerYRatio";
+
 static void COFixOwnershipAndMode(NSString *path, mode_t mode)
 {
     chmod([path fileSystemRepresentation], mode);
