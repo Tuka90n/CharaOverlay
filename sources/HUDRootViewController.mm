@@ -111,7 +111,20 @@ static void SpringBoardLockStatusChanged
 
 + (BOOL)passthroughMode
 {
-    return COCachedTouchThrough;
+    // Read the shared settings file directly (upstream TrollSpeed does
+    // the same): _ignoresHitTest may be queried outside the reload
+    // notification path, and a stale cached value breaks touch-through.
+    static NSDate *lastModified = nil;
+    static BOOL cached = NO;
+    NSString *path = COSettingsFilePath();
+    NSDate *modified = [[NSFileManager defaultManager] attributesOfItemAtPath:path error:nil][NSFileModificationDate];
+    if (modified != nil && ![modified isEqualToDate:lastModified ?: [NSDate distantPast]]) {
+        lastModified = modified;
+        NSDictionary *settings = [NSDictionary dictionaryWithContentsOfFile:path];
+        cached = [settings[COSettingsKeyTouchThrough] boolValue];
+        COCachedTouchThrough = cached;
+    }
+    return cached;
 }
 
 - (void)resetLoopTimer

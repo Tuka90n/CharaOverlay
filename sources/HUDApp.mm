@@ -12,6 +12,7 @@
 
 #import "IOKit+SPI.h"
 #import "HUDHelper.h"
+#import "HUDRootViewController.h"
 #import "TSEventFetcher.h"
 #import "BackboardServices.h"
 #import "AXEventRepresentation.h"
@@ -67,6 +68,13 @@ void _HUDEventCallback(void *target, void *refcon, IOHIDServiceRef service, IOHI
 
         AXEventRepresentation *rep = [AXEventRepresentationCls representationWithHIDEvent:event hidStreamIdentifier:@"UIApplicationEvents"];
         log_debug(OS_LOG_DEFAULT, "_HUDEventCallback => %{public}@", rep.handInfo);
+
+        /* In touch-through mode, do not synthesize touches into the HUD
+           window at all; the window ignores hit-testing and the app
+           underneath must receive the real touch. */
+        if ([HUDRootViewController passthroughMode]) {
+            return;
+        }
 
         /* I don't like this. It's too hacky, but it works. */
         {

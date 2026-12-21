@@ -8,6 +8,7 @@
 //
 
 #import <notify.h>
+#import <Photos/Photos.h>
 #import <PhotosUI/PhotosUI.h>
 #import <UniformTypeIdentifiers/UniformTypeIdentifiers.h>
 
@@ -214,7 +215,8 @@ typedef NS_ENUM(NSInteger, COSection) {
 
 - (void)pickFromPhotos
 {
-    PHPickerConfiguration *configuration = [[PHPickerConfiguration alloc] init];
+    PHPickerConfiguration *configuration =
+        [[PHPickerConfiguration alloc] initWithPhotoLibrary:[PHPhotoLibrary sharedPhotoLibrary]];
     configuration.selectionLimit = 1;
     configuration.filter = [PHPickerFilter imagesFilter];
     PHPickerViewController *picker = [[PHPickerViewController alloc] initWithConfiguration:configuration];
@@ -231,6 +233,37 @@ typedef NS_ENUM(NSInteger, COSection) {
     }
     NSItemProvider *provider = result.itemProvider;
     __weak RootViewController *weakSelf = self;
+    // Preferred route: fetch the asset directly. loadDataRepresentation
+    // on the item provider fails in this TrollStore/no-sandbox context
+    // ("cannot load representation of type public.png") even though the
+    // type is registered, so go through PhotoKit when possible.
+    if (result.assetIdentifier != nil) {
+        PHFetchResult<PHAsset *> *fetch =
+            [PHAsset fetchAssetsWithLocalIdentifiers:@[result.assetIdentifier] options:nil];
+        PHAsset *asset = fetch.firstObject;
+        if (asset != nil) {
+            PHImageRequestOptions *options = [[PHImageRequestOptions alloc] init];
+            options.networkAccessAllowed = YES;
+            options.deliveryMode = PHImageRequestOptionsDeliveryModeHighQualityFormat;
+            [[PHImageManager defaultManager]
+                requestImageDataAndOrientationForAsset:asset
+                                               options:options
+                                         resultHandler:^(NSData *imageData, NSString *dataUTI,
+                                                         CGImagePropertyOrientation orientation,
+                                                         NSDictionary *info) {
+                dispatch_async(dispatch_get_main_queue(), ^{
+                    if (imageData != nil) {
+                        [weakSelf addCharacterWithImageData:imageData suggestedName:nil];
+                    } else {
+                        NSError *error = info[PHImageErrorKey];
+                        [weakSelf showAlertWithTitle:@"読み込めませんでした"
+                                             message:error.localizedDescription ?: @"写真データを取得できませんでした。設定で写真へのアクセスを許可してください。"];
+                    }
+                });
+            }];
+            return;
+        }
+    }
     // Pick a type the provider actually registered. hasItemConformingTo
     // is not enough: a JPEG asset can report conformance paths that make
     // loadDataRepresentationForTypeIdentifier:public.png fail with
