@@ -1,0 +1,50 @@
+//
+//  COStore.h
+//  CharaOverlay
+//
+//  Shared settings / character storage used by both the settings app
+//  (running as mobile) and the HUD overlay process (running as root).
+//  New code for CharaOverlay; not part of TrollSpeed.
+//
+
+#import <UIKit/UIKit.h>
+
+NS_ASSUME_NONNULL_BEGIN
+
+/// Directory both processes can access. On device this is
+/// /var/mobile/Library/CharaOverlay (the app has the no-sandbox and
+/// platform-application entitlements inherited from TrollSpeed, and the
+/// HUD process runs as root). In the simulator it is inside the app
+/// container. The directory is created on demand with mode 0755 and,
+/// when created/written by root, ownership is handed to mobile (501)
+/// so the settings app can keep writing.
+NSString *COSharedDirectoryPath(void);
+
+/// <shared>/characters — one PNG per character.
+NSString *COCharactersDirectoryPath(void);
+
+/// <shared>/settings.plist
+NSString *COSettingsFilePath(void);
+
+/// Loads settings.plist merged over defaults. Always returns a mutable
+/// dictionary with every COSettingsKey* present.
+NSMutableDictionary *COLoadSettings(void);
+
+/// Writes settings atomically (mode 0644, chown to mobile when root).
+/// If notifyName is non-NULL it is posted via notify_post afterwards
+/// (NOTIFY_RELOAD_HUD from the settings app, NOTIFY_RELOAD_APP from HUD).
+BOOL COSaveSettings(NSDictionary *settings, const char * _Nullable notifyName);
+
+/// Absolute path of the image file for a character dictionary
+/// ({id, name, file}), or nil if the entry is malformed.
+NSString * _Nullable COImagePathForCharacter(NSDictionary *character);
+
+/// Downscales to at most maxDimension on the long edge, preserving
+/// alpha. Returns the original image if already small enough.
+UIImage *CODownscaledImage(UIImage *image, CGFloat maxDimension);
+
+/// Loads an image file via ImageIO thumbnailing so a huge PNG never
+/// fully decodes in the resident HUD process. maxDimension in pixels.
+UIImage * _Nullable COLoadImageAtPath(NSString *path, CGFloat maxDimension);
+
+NS_ASSUME_NONNULL_END
