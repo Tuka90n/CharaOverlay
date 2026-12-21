@@ -285,8 +285,11 @@ typedef NS_ENUM(NSInteger, COSection) {
 
 - (void)pickFromFiles
 {
+    // Allow any file and validate as an image on load: some PNGs saved
+    // by other apps carry unexpected type identifiers and would be
+    // greyed out by a UTTypePNG/UTTypeImage-only picker.
     UIDocumentPickerViewController *picker =
-        [[UIDocumentPickerViewController alloc] initForOpeningContentTypes:@[UTTypePNG, UTTypeImage]
+        [[UIDocumentPickerViewController alloc] initForOpeningContentTypes:@[UTTypeImage, UTTypeData]
                                                                     asCopy:YES];
     picker.delegate = self;
     picker.allowsMultipleSelection = NO;
