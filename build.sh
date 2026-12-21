@@ -35,6 +35,11 @@ set -e
 if [ "$STATUS" -ne 0 ]; then
   echo "===== xcodebuild failed (exit $STATUS): error lines =====" >&2
   grep -n "error:" build.log | head -50 >&2 || true
+  # Also emit GitHub Actions annotations so errors are readable via API
+  grep "error:" build.log | head -30 | while IFS= read -r line; do
+    esc=$(printf '%s' "$line" | sed 's/%/%25/g')
+    echo "::error::$esc"
+  done || true
   echo "===== last 200 lines of build.log =====" >&2
   tail -n 200 build.log >&2
   exit "$STATUS"
