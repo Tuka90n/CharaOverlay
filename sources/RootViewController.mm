@@ -23,6 +23,7 @@ typedef NS_ENUM(NSInteger, COSection) {
     COSectionStatus = 0,
     COSectionCharacters,
     COSectionDisplay,
+    COSectionTranslate,
     COSectionDanger,
     COSectionAbout,
     COSectionCount,
@@ -40,6 +41,7 @@ typedef NS_ENUM(NSInteger, COSection) {
     BOOL _hudStatusKnown;
     UISwitch *_visibleSwitch;
     UISwitch *_touchThroughSwitch;
+    UISwitch *_translateSwitch;
     UISlider *_sizeSlider;
     UISlider *_opacitySlider;
     UILabel *_sizeValueLabel;
@@ -412,6 +414,36 @@ typedef NS_ENUM(NSInteger, COSection) {
     }
 }
 
+- (void)translateSwitchChanged:(UISwitch *)sender
+{
+    _settings[COSettingsKeyTranslateEnabled] = @(sender.isOn);
+    [self saveSettingsAndNotifyHUD];
+}
+
++ (NSArray<NSString *> *)translateSourceLanguages
+{
+    return @[@"en", @"ja", @"zh", @"ko"];
+}
+
++ (NSString *)translateSourceLanguageName:(NSString *)language
+{
+    if ([language isEqualToString:@"ja"]) return @"日本語";
+    if ([language isEqualToString:@"zh"]) return @"中国語";
+    if ([language isEqualToString:@"ko"]) return @"韓国語";
+    return @"英語";
+}
+
+- (void)cycleTranslateSourceLanguage
+{
+    NSArray<NSString *> *languages = [RootViewController translateSourceLanguages];
+    NSUInteger index = [languages indexOfObject:_settings[COSettingsKeyTranslateSourceLang]];
+    index = (index == NSNotFound) ? 0 : (index + 1) % languages.count;
+    _settings[COSettingsKeyTranslateSourceLang] = languages[index];
+    [self saveSettingsAndNotifyHUD];
+    [_tableView reloadSections:[NSIndexSet indexSetWithIndex:COSectionTranslate]
+              withRowAnimation:UITableViewRowAnimationNone];
+}
+
 - (void)sizeSliderChanged:(UISlider *)sender
 {
     _settings[COSettingsKeySizePoints] = @(sender.value);
@@ -456,6 +488,7 @@ typedef NS_ENUM(NSInteger, COSection) {
         case COSectionStatus: return @"状態";
         case COSectionCharacters: return @"キャラクター";
         case COSectionDisplay: return @"表示設定";
+        case COSectionTranslate: return @"画面翻訳";
         case COSectionDanger: return @"安全停止";
         case COSectionAbout: return @"このアプリについて";
         default: return nil;
@@ -469,10 +502,12 @@ typedef NS_ENUM(NSInteger, COSection) {
             return @"透過PNGを登録できます。タップで切り替え、左スワイプで削除。画像は長辺1024pxまで縮小して保存します。";
         case COSectionDisplay:
             return @"タッチ透過をONにするとキャラへのタッチも下のアプリへ通ります。ドラッグで移動したいときはOFFにしてください。";
+        case COSectionTranslate:
+            return @"ONにすると「訳」ボタンが常駐します。タップで画面をキャプチャして文字認識し、原文の位置に日本語訳を重ねて表示します（もう一度タップで消去）。OCRしたテキストのみ無料翻訳API（MyMemory）へ送信されます。タッチ透過ONのときはボタンも押せません。対戦ゲームでの使用はBANの恐れがあるため避けてください。";
         case COSectionDanger:
             return @"表示がおかしくなったときは、ここで常駐表示を止められます。";
         case COSectionAbout:
-            return @"TrollSpeed（Lessica氏、MITライセンス）を土台に開発。ネットワーク通信は行いません。";
+            return @"TrollSpeed（Lessica氏、MITライセンス）を土台に開発。画面翻訳を使うときだけ、OCRしたテキストを無料翻訳APIへ送信します。";
         default:
             return nil;
     }
@@ -484,6 +519,7 @@ typedef NS_ENUM(NSInteger, COSection) {
         case COSectionStatus: return 3;
         case COSectionCharacters: return [_settings[COSettingsKeyCharacters] count] + 2;
         case COSectionDisplay: return 4;
+        case COSectionTranslate: return 3;
         case COSectionDanger: return 1;
         case COSectionAbout: return 1;
         default: return 0;
@@ -591,6 +627,27 @@ typedef NS_ENUM(NSInteger, COSection) {
             }
             break;
         }
+        case COSectionTranslate: {
+            if (indexPath.row == 0) {
+                cell.textLabel.text = @"画面翻訳ボタン";
+                _translateSwitch = [[UISwitch alloc] init];
+                _translateSwitch.on = [_settings[COSettingsKeyTranslateEnabled] boolValue];
+                [_translateSwitch addTarget:self
+                                     action:@selector(translateSwitchChanged:)
+                           forControlEvents:UIControlEventValueChanged];
+                cell.accessoryView = _translateSwitch;
+            } else if (indexPath.row == 1) {
+                cell.textLabel.text = @"翻訳元言語";
+                cell.detailTextLabel.text = [RootViewController
+                    translateSourceLanguageName:_settings[COSettingsKeyTranslateSourceLang]];
+                cell.accessoryType = UITableViewCellAccessoryDisclosureIndicator;
+                cell.selectionStyle = UITableViewCellSelectionStyleDefault;
+            } else {
+                cell.textLabel.text = @"翻訳先言語";
+                cell.detailTextLabel.text = @"日本語";
+            }
+            break;
+        }
         case COSectionDanger: {
             cell.textLabel.text = @"常駐表示を安全に停止";
             cell.textLabel.textColor = [UIColor systemRedColor];
@@ -661,6 +718,11 @@ typedef NS_ENUM(NSInteger, COSection) {
         case COSectionDisplay:
             if (indexPath.row == 3) {
                 [self resetPosition];
+            }
+            break;
+        case COSectionTranslate:
+            if (indexPath.row == 1) {
+                [self cycleTranslateSourceLanguage];
             }
             break;
         case COSectionDanger:

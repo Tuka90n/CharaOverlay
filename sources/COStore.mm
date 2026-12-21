@@ -20,6 +20,10 @@ NSString * const COSettingsKeySizePoints = @"sizePoints";
 NSString * const COSettingsKeyOpacity = @"opacity";
 NSString * const COSettingsKeyCenterXRatio = @"centerXRatio";
 NSString * const COSettingsKeyCenterYRatio = @"centerYRatio";
+NSString * const COSettingsKeyTranslateEnabled = @"translateEnabled";
+NSString * const COSettingsKeyTranslateSourceLang = @"translateSourceLang";
+NSString * const COSettingsKeyTranslateButtonXRatio = @"translateButtonXRatio";
+NSString * const COSettingsKeyTranslateButtonYRatio = @"translateButtonYRatio";
 
 static void COFixOwnershipAndMode(NSString *path, mode_t mode)
 {
@@ -79,6 +83,10 @@ static NSDictionary *CODefaultSettings(void)
         COSettingsKeyOpacity: @1.0,
         COSettingsKeyCenterXRatio: @0.5,
         COSettingsKeyCenterYRatio: @0.65,
+        COSettingsKeyTranslateEnabled: @NO,
+        COSettingsKeyTranslateSourceLang: @"en",
+        COSettingsKeyTranslateButtonXRatio: @0.88,
+        COSettingsKeyTranslateButtonYRatio: @0.82,
     };
 }
 

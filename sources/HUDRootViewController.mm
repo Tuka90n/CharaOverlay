@@ -13,6 +13,7 @@
 #import <objc/runtime.h>
 
 #import "COStore.h"
+#import "COScreenTranslate.h"
 #import "HUDRootViewController.h"
 
 #import "FBSOrientationUpdate.h"
@@ -77,13 +78,26 @@ static void SpringBoardLockStatusChanged
 /// falls through to the app underneath.
 @interface COHUDRootView : UIView
 @property (nonatomic, weak) UIView *characterView;
+@property (nonatomic, weak) UIView *translateButton;
 @property (nonatomic, assign) BOOL touchThrough;
 @end
 
 @implementation COHUDRootView
 - (UIView *)hitTest:(CGPoint)point withEvent:(UIEvent *)event
 {
-    if (self.touchThrough || self.characterView == nil || self.characterView.hidden) {
+    // In touch-through mode the whole HUD window ignores hit-testing
+    // (see HUDMainWindow), so the translate button cannot be tapped
+    // either; that is a known limitation, not a bug.
+    if (self.touchThrough) {
+        return nil;
+    }
+    if (self.translateButton != nil && !self.translateButton.hidden) {
+        CGPoint inButton = [self convertPoint:point toView:self.translateButton];
+        if (CGRectContainsPoint(self.translateButton.bounds, inButton)) {
+            return self.translateButton;
+        }
+    }
+    if (self.characterView == nil || self.characterView.hidden) {
         return nil;
     }
     CGPoint inCharacter = [self convertPoint:point toView:self.characterView];
@@ -107,6 +121,13 @@ static void SpringBoardLockStatusChanged
     NSDate *_loadedImageModified;
     BOOL _isLocked;
     BOOL _isDragging;
+    UIButton *_translateButton;
+    UIView *_translationBoxesView;
+    UILabel *_translateStatusLabel;
+    BOOL _translateBusy;
+    BOOL _isDraggingButton;
+    CGPoint _buttonPanStart;
+    NSTimeInterval _buttonPanStartTime;
 }
 
 + (BOOL)passthroughMode
@@ -229,6 +250,51 @@ static void SpringBoardLockStatusChanged
     _panGestureRecognizer.maximumNumberOfTouches = 1;
     [_characterView addGestureRecognizer:_panGestureRecognizer];
 
+    // Translation result boxes: display only, never eat touches.
+    _translationBoxesView = [[UIView alloc] initWithFrame:_rootView.bounds];
+    _translationBoxesView.backgroundColor = [UIColor clearColor];
+    _translationBoxesView.opaque = NO;
+    _translationBoxesView.userInteractionEnabled = NO;
+    _translationBoxesView.autoresizingMask =
+        UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
+    [_rootView addSubview:_translationBoxesView];
+
+    _translateStatusLabel = [[UILabel alloc] initWithFrame:CGRectZero];
+    _translateStatusLabel.numberOfLines = 0;
+    _translateStatusLabel.textAlignment = NSTextAlignmentCenter;
+    _translateStatusLabel.font = [UIFont systemFontOfSize:15 weight:UIFontWeightSemibold];
+    _translateStatusLabel.textColor = [UIColor whiteColor];
+    _translateStatusLabel.backgroundColor = [[UIColor blackColor] colorWithAlphaComponent:0.75];
+    _translateStatusLabel.layer.cornerRadius = 12;
+    _translateStatusLabel.layer.masksToBounds = YES;
+    _translateStatusLabel.userInteractionEnabled = NO;
+    _translateStatusLabel.hidden = YES;
+    [_rootView addSubview:_translateStatusLabel];
+
+    _translateButton = [UIButton buttonWithType:UIButtonTypeCustom];
+    _translateButton.frame = CGRectMake(0, 0, 52, 52);
+    _translateButton.backgroundColor =
+        [[UIColor systemBlueColor] colorWithAlphaComponent:0.88];
+    _translateButton.layer.cornerRadius = 26;
+    _translateButton.layer.shadowColor = [UIColor blackColor].CGColor;
+    _translateButton.layer.shadowOpacity = 0.35;
+    _translateButton.layer.shadowRadius = 4;
+    _translateButton.layer.shadowOffset = CGSizeMake(0, 2);
+    [_translateButton setTitle:@"訳" forState:UIControlStateNormal];
+    [_translateButton setTitleColor:[UIColor whiteColor] forState:UIControlStateNormal];
+    _translateButton.titleLabel.font = [UIFont systemFontOfSize:20 weight:UIFontWeightBold];
+    _translateButton.hidden = YES;
+    // One pan recognizer handles both tap (small movement) and drag,
+    // because touches arrive via HID synthesis, not normal delivery.
+    UIPanGestureRecognizer *buttonPan =
+        [[UIPanGestureRecognizer alloc] initWithTarget:self
+                                                action:@selector(translateButtonPanned:)];
+    buttonPan.minimumNumberOfTouches = 1;
+    buttonPan.maximumNumberOfTouches = 1;
+    [_translateButton addGestureRecognizer:buttonPan];
+    [_rootView addSubview:_translateButton];
+    _rootView.translateButton = _translateButton;
+
     [self reloadSettings];
 }
 
@@ -278,6 +344,10 @@ static void SpringBoardLockStatusChanged
         _placeholderLabel.hidden = (image != nil);
     }
 
+    if (![_settings[COSettingsKeyTranslateEnabled] boolValue]) {
+        [self clearTranslationBoxes];
+    }
+
     [self applyLayout];
 }
 
@@ -308,6 +378,20 @@ static void SpringBoardLockStatusChanged
         CGPoint center = _characterView.center;
         _characterView.bounds = CGRectMake(0, 0, width, height);
         _characterView.center = center;
+    }
+
+    BOOL translateEnabled = [_settings[COSettingsKeyTranslateEnabled] boolValue];
+    _translateButton.hidden = !translateEnabled || _isLocked;
+    if (!_isDraggingButton) {
+        CGRect bounds = self.view.bounds;
+        CGFloat buttonX = [_settings[COSettingsKeyTranslateButtonXRatio] doubleValue] *
+                          CGRectGetWidth(bounds);
+        CGFloat buttonY = [_settings[COSettingsKeyTranslateButtonYRatio] doubleValue] *
+                          CGRectGetHeight(bounds);
+        _translateButton.center = CGPointMake(buttonX, buttonY);
+    }
+    if (_isLocked) {
+        [self clearTranslationBoxes];
     }
 }
 
@@ -345,6 +429,208 @@ static void SpringBoardLockStatusChanged
             _settings = [settings copy];
             COSaveSettings(settings, NOTIFY_RELOAD_APP);
         }
+    }
+}
+
+#pragma mark - Screen translation
+
+- (void)clearTranslationBoxes
+{
+    for (UIView *subview in [_translationBoxesView.subviews copy]) {
+        [subview removeFromSuperview];
+    }
+}
+
+- (BOOL)hasTranslationBoxes
+{
+    return _translationBoxesView.subviews.count > 0;
+}
+
+- (void)showTranslateStatus:(NSString *)text autoHide:(BOOL)autoHide
+{
+    _translateStatusLabel.text = text;
+    CGRect bounds = self.view.bounds;
+    CGFloat width = MIN(CGRectGetWidth(bounds) - 48, 340);
+    CGSize fit = [_translateStatusLabel sizeThatFits:CGSizeMake(width - 24, CGFLOAT_MAX)];
+    _translateStatusLabel.frame = CGRectMake((CGRectGetWidth(bounds) - width) / 2,
+                                             CGRectGetHeight(bounds) * 0.42,
+                                             width, fit.height + 20);
+    _translateStatusLabel.hidden = NO;
+    [_rootView bringSubviewToFront:_translateStatusLabel];
+    [_rootView bringSubviewToFront:_translateButton];
+    if (autoHide) {
+        __weak HUDRootViewController *weakSelf = self;
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(3.5 * NSEC_PER_SEC)),
+                       dispatch_get_main_queue(), ^{
+            HUDRootViewController *strongSelf = weakSelf;
+            if (strongSelf != nil && !strongSelf->_translateBusy) {
+                strongSelf->_translateStatusLabel.hidden = YES;
+            }
+        });
+    }
+}
+
+- (void)translateButtonPanned:(UIPanGestureRecognizer *)sender
+{
+    CGPoint location = [sender locationInView:self.view];
+    if (sender.state == UIGestureRecognizerStateBegan) {
+        _buttonPanStart = location;
+        _buttonPanStartTime = [NSDate timeIntervalSinceReferenceDate];
+        _isDraggingButton = NO;
+    } else if (sender.state == UIGestureRecognizerStateChanged) {
+        if (hypot(location.x - _buttonPanStart.x, location.y - _buttonPanStart.y) > 8) {
+            _isDraggingButton = YES;
+        }
+        if (_isDraggingButton) {
+            CGRect bounds = self.view.bounds;
+            _translateButton.center = CGPointMake(
+                MAX(26, MIN(CGRectGetWidth(bounds) - 26, location.x)),
+                MAX(26, MIN(CGRectGetHeight(bounds) - 26, location.y)));
+        }
+    } else if (sender.state == UIGestureRecognizerStateEnded ||
+               sender.state == UIGestureRecognizerStateCancelled ||
+               sender.state == UIGestureRecognizerStateFailed) {
+        NSTimeInterval duration = [NSDate timeIntervalSinceReferenceDate] - _buttonPanStartTime;
+        BOOL wasDrag = _isDraggingButton;
+        _isDraggingButton = NO;
+        if (wasDrag) {
+            CGRect bounds = self.view.bounds;
+            if (CGRectGetWidth(bounds) > 0 && CGRectGetHeight(bounds) > 0) {
+                NSMutableDictionary *settings = COLoadSettings();
+                settings[COSettingsKeyTranslateButtonXRatio] =
+                    @(_translateButton.center.x / CGRectGetWidth(bounds));
+                settings[COSettingsKeyTranslateButtonYRatio] =
+                    @(_translateButton.center.y / CGRectGetHeight(bounds));
+                _settings = [settings copy];
+                COSaveSettings(settings, NOTIFY_RELOAD_APP);
+            }
+        } else if (duration < 0.6) {
+            [self translateButtonTapped];
+        }
+    }
+}
+
+- (void)translateButtonTapped
+{
+    if (_translateBusy) {
+        return;
+    }
+    if ([self hasTranslationBoxes]) {
+        [self clearTranslationBoxes];
+        _translateStatusLabel.hidden = YES;
+        return;
+    }
+    _translateBusy = YES;
+    [self clearTranslationBoxes];
+    _translateStatusLabel.hidden = YES;
+
+    // Hide everything of ours so it is not in the capture, then give
+    // the compositor a moment to present a clean frame.
+    BOOL characterWasHidden = _characterView.hidden;
+    _characterView.hidden = YES;
+    _translateButton.hidden = YES;
+    _translationBoxesView.hidden = YES;
+
+    NSString *sourceLanguage = _settings[COSettingsKeyTranslateSourceLang] ?: @"en";
+    CGImagePropertyOrientation imageOrientation = kCGImagePropertyOrientationUp;
+    switch (_orientation) {
+        case UIInterfaceOrientationLandscapeLeft:
+            imageOrientation = kCGImagePropertyOrientationRight;
+            break;
+        case UIInterfaceOrientationLandscapeRight:
+            imageOrientation = kCGImagePropertyOrientationLeft;
+            break;
+        case UIInterfaceOrientationPortraitUpsideDown:
+            imageOrientation = kCGImagePropertyOrientationDown;
+            break;
+        default:
+            break;
+    }
+
+    __weak HUDRootViewController *weakSelf = self;
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.15 * NSEC_PER_SEC)),
+                   dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
+        NSString *captureError = nil;
+        UIImage *image = [COScreenTranslate captureScreenImageWithError:&captureError];
+        dispatch_async(dispatch_get_main_queue(), ^{
+            HUDRootViewController *strongSelf = weakSelf;
+            if (strongSelf == nil) {
+                return;
+            }
+            strongSelf->_characterView.hidden = characterWasHidden;
+            strongSelf->_translationBoxesView.hidden = NO;
+            [strongSelf applyLayout]; // restores button visibility/position
+            if (image == nil) {
+                strongSelf->_translateBusy = NO;
+                [strongSelf showTranslateStatus:
+                    [NSString stringWithFormat:@"キャプチャ失敗\n%@",
+                     captureError ?: @"不明なエラー"]
+                                       autoHide:YES];
+                return;
+            }
+            [strongSelf showTranslateStatus:@"翻訳中…" autoHide:NO];
+            [COScreenTranslate recognizeAndTranslateImage:image
+                                         imageOrientation:imageOrientation
+                                           sourceLanguage:sourceLanguage
+                                               completion:^(NSArray<COTextBlock *> *blocks,
+                                                            NSString *errorMessage) {
+                HUDRootViewController *innerSelf = weakSelf;
+                if (innerSelf == nil) {
+                    return;
+                }
+                innerSelf->_translateBusy = NO;
+                if (blocks.count == 0) {
+                    [innerSelf showTranslateStatus:errorMessage ?: @"文字が見つかりませんでした"
+                                          autoHide:YES];
+                    return;
+                }
+                innerSelf->_translateStatusLabel.hidden = YES;
+                [innerSelf showTranslationBlocks:blocks];
+            }];
+        });
+    });
+}
+
+- (void)showTranslationBlocks:(NSArray<COTextBlock *> *)blocks
+{
+    [self clearTranslationBoxes];
+    CGRect bounds = self.view.bounds;
+    NSString *firstError = nil;
+    for (COTextBlock *block in blocks) {
+        CGRect normalized = [block[@"rect"] CGRectValue];
+        CGRect frame = CGRectMake(normalized.origin.x * CGRectGetWidth(bounds) - 3,
+                                  normalized.origin.y * CGRectGetHeight(bounds) - 2,
+                                  normalized.size.width * CGRectGetWidth(bounds) + 6,
+                                  normalized.size.height * CGRectGetHeight(bounds) + 4);
+        frame.size.height = MAX(frame.size.height, 20);
+        frame.origin.x = MAX(2, MIN(frame.origin.x, CGRectGetWidth(bounds) - frame.size.width - 2));
+        frame.origin.y = MAX(2, MIN(frame.origin.y, CGRectGetHeight(bounds) - frame.size.height - 2));
+
+        UILabel *label = [[UILabel alloc] initWithFrame:frame];
+        label.text = block[@"translated"] ?: block[@"text"];
+        label.numberOfLines = 0;
+        label.textColor = [UIColor whiteColor];
+        label.backgroundColor = [[UIColor blackColor] colorWithAlphaComponent:0.72];
+        label.layer.cornerRadius = 6;
+        label.layer.masksToBounds = YES;
+        label.textAlignment = NSTextAlignmentCenter;
+        label.adjustsFontSizeToFitWidth = YES;
+        label.minimumScaleFactor = 0.45;
+        CGFloat fontSize = frame.size.height < 34 ? 11 : 13;
+        label.font = [UIFont systemFontOfSize:fontSize weight:UIFontWeightSemibold];
+        [_translationBoxesView addSubview:label];
+
+        if (firstError == nil && block[@"error"] != nil) {
+            firstError = block[@"error"];
+        }
+    }
+    [_rootView bringSubviewToFront:_translationBoxesView];
+    [_rootView bringSubviewToFront:_translateButton];
+    if (firstError != nil) {
+        // Some blocks fell back to the original text; say why, briefly.
+        [self showTranslateStatus:[NSString stringWithFormat:@"一部翻訳できませんでした\n%@",
+                                   firstError]
+                         autoHide:YES];
     }
 }
 

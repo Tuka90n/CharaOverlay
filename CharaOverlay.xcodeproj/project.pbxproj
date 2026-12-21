@@ -9,6 +9,7 @@
 /* Begin PBXBuildFile section */
 		CC654E112DABD9C200D54F83 /* HUDHelper.mm in Sources */ = {isa = PBXBuildFile; fileRef = CC711D1E2B5BF5C6007235A6 /* HUDHelper.mm */; };
 		C0A100012C00000100000001 /* COStore.mm in Sources */ = {isa = PBXBuildFile; fileRef = C0A100032C00000100000003 /* COStore.mm */; };
+		C0A100122C00000100000012 /* COScreenTranslate.mm in Sources */ = {isa = PBXBuildFile; fileRef = C0A100112C00000100000011 /* COScreenTranslate.mm */; };
 		CC654E172DABD9C200D54F83 /* TSEventFetcher.mm in Sources */ = {isa = PBXBuildFile; fileRef = CC711D472B5BF5C6007235A6 /* TSEventFetcher.mm */; };
 		CC654E182DABD9C200D54F83 /* UITouch-KIFAdditions.m in Sources */ = {isa = PBXBuildFile; fileRef = CC711D2B2B5BF5C6007235A6 /* UITouch-KIFAdditions.m */; };
 		CC654E1D2DABD9C200D54F83 /* HUDMainApplication.mm in Sources */ = {isa = PBXBuildFile; fileRef = CC711D452B5BF5C6007235A6 /* HUDMainApplication.mm */; };
@@ -27,6 +28,7 @@
 		CC654E3B2DABD9C200D54F83 /* SpringBoardServices.Sim.tbd in Frameworks */ = {isa = PBXBuildFile; fileRef = CC654E0B2DABD95E00D54F83 /* SpringBoardServices.Sim.tbd */; };
 		C0A100072C00000100000007 /* PhotosUI.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = C0A100052C00000100000005 /* PhotosUI.framework */; };
 		C0A1000A2C0000010000000A /* Photos.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = C0A1000B2C0000010000000B /* Photos.framework */; };
+		C0A1000E2C0000010000000E /* Vision.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = C0A1000D2C0000010000000D /* Vision.framework */; };
 		C0A100082C00000100000008 /* UniformTypeIdentifiers.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = C0A100062C00000100000006 /* UniformTypeIdentifiers.framework */; };
 		CC654E3D2DABD9C200D54F83 /* icon.png in Resources */ = {isa = PBXBuildFile; fileRef = CC711D922B5BFE66007235A6 /* icon.png */; };
 		CC654E3E2DABD9C200D54F83 /* InfoPlist.strings in Resources */ = {isa = PBXBuildFile; fileRef = CC711D8E2B5BFD50007235A6 /* InfoPlist.strings */; };
@@ -35,6 +37,7 @@
 		CC711D112B5BF551007235A6 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = CC711D102B5BF551007235A6 /* Assets.xcassets */; };
 		CC711D4A2B5BF5C6007235A6 /* HUDHelper.mm in Sources */ = {isa = PBXBuildFile; fileRef = CC711D1E2B5BF5C6007235A6 /* HUDHelper.mm */; };
 		C0A100022C00000100000002 /* COStore.mm in Sources */ = {isa = PBXBuildFile; fileRef = C0A100032C00000100000003 /* COStore.mm */; };
+		C0A100132C00000100000013 /* COScreenTranslate.mm in Sources */ = {isa = PBXBuildFile; fileRef = C0A100112C00000100000011 /* COScreenTranslate.mm */; };
 		CC711D4B2B5BF5C6007235A6 /* RootViewController.mm in Sources */ = {isa = PBXBuildFile; fileRef = CC711D1F2B5BF5C6007235A6 /* RootViewController.mm */; };
 		CC711D4C2B5BF5C6007235A6 /* HUDMainWindow.mm in Sources */ = {isa = PBXBuildFile; fileRef = CC711D202B5BF5C6007235A6 /* HUDMainWindow.mm */; };
 		CC711D4D2B5BF5C6007235A6 /* MainApplicationDelegate.mm in Sources */ = {isa = PBXBuildFile; fileRef = CC711D222B5BF5C6007235A6 /* MainApplicationDelegate.mm */; };
@@ -53,6 +56,7 @@
 		CC711D992B5BFF2F007235A6 /* SpringBoardServices.tbd in Frameworks */ = {isa = PBXBuildFile; fileRef = CC711D962B5BFF2F007235A6 /* SpringBoardServices.tbd */; };
 		C0A100092C00000100000009 /* PhotosUI.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = C0A100052C00000100000005 /* PhotosUI.framework */; };
 		C0A1000C2C0000010000000C /* Photos.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = C0A1000B2C0000010000000B /* Photos.framework */; };
+		C0A1000F2C0000010000000F /* Vision.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = C0A1000D2C0000010000000D /* Vision.framework */; };
 		C0A1000A2C0000010000000A /* UniformTypeIdentifiers.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = C0A100062C00000100000006 /* UniformTypeIdentifiers.framework */; };
 		CC711D9A2B5BFF2F007235A6 /* BackBoardServices.tbd in Frameworks */ = {isa = PBXBuildFile; fileRef = CC711D972B5BFF2F007235A6 /* BackBoardServices.tbd */; };
 		CC711D9C2B5C0032007235A6 /* IOKit.tbd in Frameworks */ = {isa = PBXBuildFile; fileRef = CC711D9B2B5C0032007235A6 /* IOKit.tbd */; };
@@ -70,6 +74,8 @@
 		CC711D102B5BF551007235A6 /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
 		CC711D1E2B5BF5C6007235A6 /* HUDHelper.mm */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.cpp.objcpp; path = HUDHelper.mm; sourceTree = "<group>"; };
 		C0A100032C00000100000003 /* COStore.mm */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.cpp.objcpp; path = COStore.mm; sourceTree = "<group>"; };
+		C0A100102C00000100000010 /* COScreenTranslate.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; path = COScreenTranslate.h; sourceTree = "<group>"; };
+		C0A100112C00000100000011 /* COScreenTranslate.mm */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.cpp.objcpp; path = COScreenTranslate.mm; sourceTree = "<group>"; };
 		CC711D1F2B5BF5C6007235A6 /* RootViewController.mm */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.cpp.objcpp; path = RootViewController.mm; sourceTree = "<group>"; };
 		CC711D202B5BF5C6007235A6 /* HUDMainWindow.mm */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.cpp.objcpp; path = HUDMainWindow.mm; sourceTree = "<group>"; };
 		CC711D222B5BF5C6007235A6 /* MainApplicationDelegate.mm */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.cpp.objcpp; path = MainApplicationDelegate.mm; sourceTree = "<group>"; };
@@ -128,6 +134,7 @@
 		CC711D962B5BFF2F007235A6 /* SpringBoardServices.tbd */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = "sourcecode.text-based-dylib-definition"; path = SpringBoardServices.tbd; sourceTree = "<group>"; };
 		C0A100052C00000100000005 /* PhotosUI.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = PhotosUI.framework; path = System/Library/Frameworks/PhotosUI.framework; sourceTree = SDKROOT; };
 		C0A1000B2C0000010000000B /* Photos.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = Photos.framework; path = System/Library/Frameworks/Photos.framework; sourceTree = SDKROOT; };
+		C0A1000D2C0000010000000D /* Vision.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = Vision.framework; path = System/Library/Frameworks/Vision.framework; sourceTree = SDKROOT; };
 		C0A100062C00000100000006 /* UniformTypeIdentifiers.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = UniformTypeIdentifiers.framework; path = System/Library/Frameworks/UniformTypeIdentifiers.framework; sourceTree = SDKROOT; };
 		CC711D972B5BFF2F007235A6 /* BackBoardServices.tbd */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = "sourcecode.text-based-dylib-definition"; path = BackBoardServices.tbd; sourceTree = "<group>"; };
 		CC711D9B2B5C0032007235A6 /* IOKit.tbd */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = "sourcecode.text-based-dylib-definition"; path = IOKit.tbd; sourceTree = "<group>"; };
@@ -149,6 +156,7 @@
 				CC654E3B2DABD9C200D54F83 /* SpringBoardServices.Sim.tbd in Frameworks */,
 				C0A100072C00000100000007 /* PhotosUI.framework in Frameworks */,
 				C0A1000A2C0000010000000A /* Photos.framework in Frameworks */,
+				C0A1000E2C0000010000000E /* Vision.framework in Frameworks */,
 				C0A100082C00000100000008 /* UniformTypeIdentifiers.framework in Frameworks */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
@@ -164,6 +172,7 @@
 				CC711D982B5BFF2F007235A6 /* GraphicsServices.tbd in Frameworks */,
 				C0A100092C00000100000009 /* PhotosUI.framework in Frameworks */,
 				C0A1000C2C0000010000000C /* Photos.framework in Frameworks */,
+				C0A1000F2C0000010000000F /* Vision.framework in Frameworks */,
 				C0A1000A2C0000010000000A /* UniformTypeIdentifiers.framework in Frameworks */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
@@ -217,6 +226,8 @@
 				CC711D1E2B5BF5C6007235A6 /* HUDHelper.mm */,
 				C0A100042C00000100000004 /* COStore.h */,
 				C0A100032C00000100000003 /* COStore.mm */,
+				C0A100102C00000100000010 /* COScreenTranslate.h */,
+				C0A100112C00000100000011 /* COScreenTranslate.mm */,
 				CC711D282B5BF5C6007235A6 /* HUDMainApplication.h */,
 				CC711D452B5BF5C6007235A6 /* HUDMainApplication.mm */,
 				CC711D402B5BF5C6007235A6 /* HUDMainApplicationDelegate.h */,
@@ -296,6 +307,7 @@
 				CC654E0B2DABD95E00D54F83 /* SpringBoardServices.Sim.tbd */,
 				C0A100052C00000100000005 /* PhotosUI.framework */,
 				C0A1000B2C0000010000000B /* Photos.framework */,
+				C0A1000D2C0000010000000D /* Vision.framework */,
 				C0A100062C00000100000006 /* UniformTypeIdentifiers.framework */,
 			);
 			path = libraries;
@@ -411,6 +423,7 @@
 			files = (
 				CC654E112DABD9C200D54F83 /* HUDHelper.mm in Sources */,
 				C0A100012C00000100000001 /* COStore.mm in Sources */,
+				C0A100122C00000100000012 /* COScreenTranslate.mm in Sources */,
 				CC654E172DABD9C200D54F83 /* TSEventFetcher.mm in Sources */,
 				CC654E182DABD9C200D54F83 /* UITouch-KIFAdditions.m in Sources */,
 				CC654E1D2DABD9C200D54F83 /* HUDMainApplication.mm in Sources */,
@@ -431,6 +444,7 @@
 			files = (
 				CC711D4A2B5BF5C6007235A6 /* HUDHelper.mm in Sources */,
 				C0A100022C00000100000002 /* COStore.mm in Sources */,
+				C0A100132C00000100000013 /* COScreenTranslate.mm in Sources */,
 				CC711D632B5BF5C6007235A6 /* TSEventFetcher.mm in Sources */,
 				CC711D4F2B5BF5C6007235A6 /* UITouch-KIFAdditions.m in Sources */,
 				CC711D612B5BF5C6007235A6 /* HUDMainApplication.mm in Sources */,
@@ -475,7 +489,7 @@
 				CODE_SIGN_ENTITLEMENTS = supports/entitlements.plist;
 				CODE_SIGN_IDENTITY = "-";
 				CODE_SIGN_STYLE = Manual;
-				CURRENT_PROJECT_VERSION = 5;
+				CURRENT_PROJECT_VERSION = 6;
 				DEVELOPMENT_TEAM = "-";
 				GCC_PRECOMPILE_PREFIX_HEADER = YES;
 				GCC_PREFIX_HEADER = "supports/hudapp-prefix.pch";
@@ -497,7 +511,7 @@
 					"$(inherited)",
 					"$(PROJECT_DIR)/libraries",
 				);
-				MARKETING_VERSION = 1.0.4;
+				MARKETING_VERSION = 1.1.0;
 				PRODUCT_BUNDLE_IDENTIFIER = app.charaoverlay.troll;
 				PRODUCT_NAME = CharaOverlay;
 				PROVISIONING_PROFILE_SPECIFIER = "";
@@ -517,7 +531,7 @@
 				CODE_SIGN_ENTITLEMENTS = supports/entitlements.plist;
 				CODE_SIGN_IDENTITY = "-";
 				CODE_SIGN_STYLE = Manual;
-				CURRENT_PROJECT_VERSION = 5;
+				CURRENT_PROJECT_VERSION = 6;
 				DEVELOPMENT_TEAM = "-";
 				GCC_PRECOMPILE_PREFIX_HEADER = YES;
 				GCC_PREFIX_HEADER = "supports/hudapp-prefix.pch";
@@ -539,7 +553,7 @@
 					"$(inherited)",
 					"$(PROJECT_DIR)/libraries",
 				);
-				MARKETING_VERSION = 1.0.4;
+				MARKETING_VERSION = 1.1.0;
 				PRODUCT_BUNDLE_IDENTIFIER = app.charaoverlay.troll;
 				PRODUCT_NAME = CharaOverlay;
 				PROVISIONING_PROFILE_SPECIFIER = "";
@@ -586,7 +600,7 @@
 				CLANG_WARN_UNREACHABLE_CODE = YES;
 				CLANG_WARN__DUPLICATE_METHOD_MATCH = YES;
 				COPY_PHASE_STRIP = NO;
-				CURRENT_PROJECT_VERSION = 5;
+				CURRENT_PROJECT_VERSION = 6;
 				DEBUG_INFORMATION_FORMAT = dwarf;
 				ENABLE_STRICT_OBJC_MSGSEND = YES;
 				ENABLE_TESTABILITY = YES;
@@ -608,7 +622,7 @@
 				HEADER_SEARCH_PATHS = ("$(PROJECT_DIR)/headers", "$(PROJECT_DIR)/sources", "$(PROJECT_DIR)/sources/KIF", );
 				IPHONEOS_DEPLOYMENT_TARGET = 16.0;
 				LOCALIZATION_PREFERS_STRING_CATALOGS = YES;
-				MARKETING_VERSION = 1.0.4;
+				MARKETING_VERSION = 1.1.0;
 				MTL_ENABLE_DEBUG_INFO = INCLUDE_SOURCE;
 				MTL_FAST_MATH = YES;
 				ONLY_ACTIVE_ARCH = YES;
@@ -653,7 +667,7 @@
 				CLANG_WARN_UNREACHABLE_CODE = YES;
 				CLANG_WARN__DUPLICATE_METHOD_MATCH = YES;
 				COPY_PHASE_STRIP = NO;
-				CURRENT_PROJECT_VERSION = 5;
+				CURRENT_PROJECT_VERSION = 6;
 				DEBUG_INFORMATION_FORMAT = "dwarf-with-dsym";
 				ENABLE_NS_ASSERTIONS = NO;
 				ENABLE_STRICT_OBJC_MSGSEND = YES;
@@ -669,7 +683,7 @@
 				HEADER_SEARCH_PATHS = ("$(PROJECT_DIR)/headers", "$(PROJECT_DIR)/sources", "$(PROJECT_DIR)/sources/KIF", );
 				IPHONEOS_DEPLOYMENT_TARGET = 16.0;
 				LOCALIZATION_PREFERS_STRING_CATALOGS = YES;
-				MARKETING_VERSION = 1.0.4;
+				MARKETING_VERSION = 1.1.0;
 				MTL_ENABLE_DEBUG_INFO = NO;
 				MTL_FAST_MATH = YES;
 				PRODUCT_MODULE_NAME = CharaOverlay;
@@ -689,7 +703,7 @@
 				CODE_SIGN_ENTITLEMENTS = supports/entitlements.plist;
 				CODE_SIGN_IDENTITY = "-";
 				CODE_SIGN_STYLE = Manual;
-				CURRENT_PROJECT_VERSION = 5;
+				CURRENT_PROJECT_VERSION = 6;
 				DEVELOPMENT_TEAM = "-";
 				ENABLE_PREVIEWS = NO;
 				GCC_PRECOMPILE_PREFIX_HEADER = YES;
@@ -713,7 +727,7 @@
 					"$(inherited)",
 					"$(PROJECT_DIR)/libraries",
 				);
-				MARKETING_VERSION = 1.0.4;
+				MARKETING_VERSION = 1.1.0;
 				PRODUCT_BUNDLE_IDENTIFIER = app.charaoverlay.troll;
 				PRODUCT_NAME = CharaOverlay;
 				PROVISIONING_PROFILE_SPECIFIER = "";
@@ -734,7 +748,7 @@
 				CODE_SIGN_ENTITLEMENTS = supports/entitlements.plist;
 				CODE_SIGN_IDENTITY = "-";
 				CODE_SIGN_STYLE = Manual;
-				CURRENT_PROJECT_VERSION = 5;
+				CURRENT_PROJECT_VERSION = 6;
 				DEVELOPMENT_TEAM = "-";
 				ENABLE_PREVIEWS = NO;
 				GCC_PRECOMPILE_PREFIX_HEADER = YES;
@@ -758,7 +772,7 @@
 					"$(inherited)",
 					"$(PROJECT_DIR)/libraries",
 				);
-				MARKETING_VERSION = 1.0.4;
+				MARKETING_VERSION = 1.1.0;
 				PRODUCT_BUNDLE_IDENTIFIER = app.charaoverlay.troll;
 				PRODUCT_NAME = CharaOverlay;
 				PROVISIONING_PROFILE_SPECIFIER = "";
