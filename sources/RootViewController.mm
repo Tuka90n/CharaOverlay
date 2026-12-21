@@ -230,23 +230,57 @@ typedef NS_ENUM(NSInteger, COSection) {
         return;
     }
     NSItemProvider *provider = result.itemProvider;
-    // Prefer PNG data so transparency survives.
-    NSString *typeIdentifier = UTTypePNG.identifier;
-    if (![provider hasItemConformingToTypeIdentifier:typeIdentifier]) {
-        typeIdentifier = UTTypeImage.identifier;
-    }
     __weak RootViewController *weakSelf = self;
-    [provider loadDataRepresentationForTypeIdentifier:typeIdentifier
-                                    completionHandler:^(NSData *data, NSError *error) {
-        dispatch_async(dispatch_get_main_queue(), ^{
-            if (data != nil) {
-                [weakSelf addCharacterWithImageData:data suggestedName:nil];
-            } else {
-                [weakSelf showAlertWithTitle:@"読み込めませんでした"
-                                     message:error.localizedDescription ?: @"画像データを取得できませんでした。"];
+    // Pick a type the provider actually registered. hasItemConformingTo
+    // is not enough: a JPEG asset can report conformance paths that make
+    // loadDataRepresentationForTypeIdentifier:public.png fail with
+    // "cannot load representation of type public.png".
+    NSArray<NSString *> *registered = provider.registeredTypeIdentifiers;
+    NSString *typeIdentifier = nil;
+    if ([registered containsObject:UTTypePNG.identifier]) {
+        typeIdentifier = UTTypePNG.identifier; // keep transparency
+    } else {
+        for (NSString *candidate in registered) {
+            UTType *type = [UTType typeWithIdentifier:candidate];
+            if (type != nil && [type conformsToType:UTTypeImage]) {
+                typeIdentifier = candidate;
+                break;
             }
-        });
-    }];
+        }
+    }
+    if (typeIdentifier != nil) {
+        [provider loadDataRepresentationForTypeIdentifier:typeIdentifier
+                                        completionHandler:^(NSData *data, NSError *error) {
+            dispatch_async(dispatch_get_main_queue(), ^{
+                if (data != nil) {
+                    [weakSelf addCharacterWithImageData:data suggestedName:nil];
+                } else {
+                    [weakSelf showAlertWithTitle:@"読み込めませんでした"
+                                         message:error.localizedDescription ?: @"画像データを取得できませんでした。"];
+                }
+            });
+        }];
+        return;
+    }
+    // Fallback: let the system vend a UIImage.
+    if ([provider canLoadObjectOfClass:[UIImage class]]) {
+        [provider loadObjectOfClass:[UIImage class]
+                  completionHandler:^(__kindof id<NSItemProviderReading> object, NSError *error) {
+            dispatch_async(dispatch_get_main_queue(), ^{
+                UIImage *image = (UIImage *)object;
+                NSData *data = image != nil ? UIImagePNGRepresentation(image) : nil;
+                if (data != nil) {
+                    [weakSelf addCharacterWithImageData:data suggestedName:nil];
+                } else {
+                    [weakSelf showAlertWithTitle:@"読み込めませんでした"
+                                         message:error.localizedDescription ?: @"画像データを取得できませんでした。"];
+                }
+            });
+        }];
+        return;
+    }
+    [self showAlertWithTitle:@"読み込めませんでした"
+                     message:@"対応していない画像形式です。PNG画像を選んでください。"];
 }
 
 - (void)pickFromFiles
