@@ -143,3 +143,5 @@ Macをお持ちの場合は `./build.sh` でも同じものが作れます
 `LICENSE`（TrollSpeed、MIT）と `LICENSES.md` を参照してください。
 OverlayKit / IOSFullScreenOverlayWindow-TrollStore のコードは
 ライセンス不明のためコピーしていません。
+
+<!-- CI retrigger: 2026-12-21 -->
