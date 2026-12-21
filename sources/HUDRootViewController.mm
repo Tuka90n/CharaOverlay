@@ -11,6 +11,7 @@
 
 #import <notify.h>
 #import <objc/runtime.h>
+#import <ImageIO/ImageIO.h>
 
 #import "COStore.h"
 #import "HUDRootViewController.h"
@@ -73,22 +74,200 @@ static void SpringBoardLockStatusChanged
     });
 }
 
-/// Root view: only the character rect receives touches; everything else
-/// falls through to the app underneath.
+/// One resident character (static PNG or animated GIF).
+@interface COCharacterView : UIView
+@property (nonatomic, copy) NSString *characterID;
+@property (nonatomic, strong) UIImageView *imageView;
+@property (nonatomic, assign) CGFloat imageAspect; // height / width
+@property (nonatomic, strong) NSDate *loadedImageModified;
+@property (nonatomic, copy) NSString *loadedKind;
+- (void)loadImageAtPath:(NSString *)path kind:(NSString *)kind;
+- (void)setAnimationRunning:(BOOL)running;
+- (void)stopAnimation;
+@end
+
+@implementation COCharacterView {
+    NSArray<UIImage *> *_frames;
+    NSArray<NSNumber *> *_frameDelays;
+    NSUInteger _frameIndex;
+    NSTimer *_frameTimer;
+    BOOL _animationRunning;
+}
+
+- (instancetype)initWithFrame:(CGRect)frame
+{
+    self = [super initWithFrame:frame];
+    if (self) {
+        _imageAspect = 1.0;
+        self.backgroundColor = [UIColor clearColor];
+        self.opaque = NO;
+        self.userInteractionEnabled = YES;
+        _imageView = [[UIImageView alloc] initWithFrame:self.bounds];
+        _imageView.contentMode = UIViewContentModeScaleAspectFit;
+        _imageView.backgroundColor = [UIColor clearColor];
+        _imageView.opaque = NO;
+        _imageView.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
+        [self addSubview:_imageView];
+    }
+    return self;
+}
+
+- (void)dealloc
+{
+    [_frameTimer invalidate];
+}
+
+- (void)loadImageAtPath:(NSString *)path kind:(NSString *)kind
+{
+    [self stopAnimation];
+    _frames = nil;
+    _frameDelays = nil;
+    _frameIndex = 0;
+    _loadedKind = [kind copy];
+    if (path == nil) {
+        _imageView.image = nil;
+        return;
+    }
+    if ([kind isEqualToString:@"gif"]) {
+        [self loadGIFAtPath:path];
+    } else {
+        UIImage *image = COLoadImageAtPath(path, 1024);
+        _imageView.image = image;
+        if (image != nil && image.size.width > 0) {
+            _imageAspect = image.size.height / image.size.width;
+        }
+    }
+}
+
+// Decode GIF frames via ImageIO, downscaled to <=512px on the long
+// edge and capped in count so the resident process stays small.
+// Frame delays are clamped to >= 0.05s (~20fps max) for battery.
+- (void)loadGIFAtPath:(NSString *)path
+{
+    NSURL *url = [NSURL fileURLWithPath:path];
+    CGImageSourceRef source = CGImageSourceCreateWithURL((__bridge CFURLRef)url, NULL);
+    if (source == NULL) {
+        _imageView.image = nil;
+        return;
+    }
+    size_t count = CGImageSourceGetCount(source);
+    const size_t maxFrames = 240;
+    if (count > maxFrames) {
+        count = maxFrames;
+    }
+    NSDictionary *options = @{
+        (NSString *)kCGImageSourceCreateThumbnailFromImageAlways: @YES,
+        (NSString *)kCGImageSourceThumbnailMaxPixelSize: @512,
+        (NSString *)kCGImageSourceCreateThumbnailWithTransform: @YES,
+    };
+    NSMutableArray<UIImage *> *frames = [NSMutableArray array];
+    NSMutableArray<NSNumber *> *delays = [NSMutableArray array];
+    for (size_t i = 0; i < count; i++) {
+        CGImageRef cgImage = CGImageSourceCreateThumbnailAtIndex(source, i, (__bridge CFDictionaryRef)options);
+        if (cgImage == NULL) {
+            continue;
+        }
+        UIImage *frame = [UIImage imageWithCGImage:cgImage];
+        CGImageRelease(cgImage);
+        if (frame == nil) {
+            continue;
+        }
+        NSTimeInterval delay = 0.1;
+        CFDictionaryRef properties = CGImageSourceCopyPropertiesAtIndex(source, i, NULL);
+        if (properties != NULL) {
+            NSDictionary *props = (__bridge NSDictionary *)properties;
+            NSDictionary *gif = props[(NSString *)kCGImagePropertyGIFDictionary];
+            NSNumber *unclamped = gif[(NSString *)kCGImagePropertyGIFUnclampedDelayTime];
+            NSNumber *clamped = gif[(NSString *)kCGImagePropertyGIFDelayTime];
+            if (unclamped != nil && unclamped.doubleValue > 0) {
+                delay = unclamped.doubleValue;
+            } else if (clamped != nil && clamped.doubleValue > 0) {
+                delay = clamped.doubleValue;
+            }
+            CFRelease(properties);
+        }
+        if (delay < 0.05) {
+            delay = 0.05; // cap at ~20fps
+        }
+        [frames addObject:frame];
+        [delays addObject:@(delay)];
+    }
+    CFRelease(source);
+    if (frames.count == 0) {
+        _imageView.image = nil;
+        return;
+    }
+    _frames = [frames copy];
+    _frameDelays = [delays copy];
+    _frameIndex = 0;
+    _imageView.image = frames.firstObject;
+    if (frames.firstObject.size.width > 0) {
+        _imageAspect = frames.firstObject.size.height / frames.firstObject.size.width;
+    }
+}
+
+- (void)setAnimationRunning:(BOOL)running
+{
+    if (running == _animationRunning && (!running || _frameTimer != nil || _frames.count <= 1)) {
+        return; // avoid resetting the frame timer on every reload
+    }
+    _animationRunning = running;
+    [_frameTimer invalidate];
+    _frameTimer = nil;
+    if (running && _frames.count > 1) {
+        [self scheduleNextFrame];
+    }
+}
+
+- (void)stopAnimation
+{
+    _animationRunning = NO;
+    [_frameTimer invalidate];
+    _frameTimer = nil;
+}
+
+- (void)scheduleNextFrame
+{
+    if (!_animationRunning || _frames.count <= 1) {
+        return;
+    }
+    NSTimeInterval delay = _frameDelays[_frameIndex].doubleValue;
+    __weak COCharacterView *weakSelf = self;
+    _frameTimer = [NSTimer scheduledTimerWithTimeInterval:delay
+                                                  repeats:NO
+                                                    block:^(NSTimer *timer) {
+        COCharacterView *strongSelf = weakSelf;
+        if (strongSelf == nil || !strongSelf->_animationRunning) {
+            return;
+        }
+        strongSelf->_frameIndex = (strongSelf->_frameIndex + 1) % strongSelf->_frames.count;
+        strongSelf->_imageView.image = strongSelf->_frames[strongSelf->_frameIndex];
+        [strongSelf scheduleNextFrame];
+    }];
+}
+
+@end
+
+/// Root view: only character rects receive touches (topmost first);
+/// everything else falls through to the app underneath.
 @interface COHUDRootView : UIView
-@property (nonatomic, weak) UIView *characterView;
 @property (nonatomic, assign) BOOL touchThrough;
 @end
 
 @implementation COHUDRootView
 - (UIView *)hitTest:(CGPoint)point withEvent:(UIEvent *)event
 {
-    if (self.touchThrough || self.characterView == nil || self.characterView.hidden) {
+    if (self.touchThrough) {
         return nil;
     }
-    CGPoint inCharacter = [self convertPoint:point toView:self.characterView];
-    if (CGRectContainsPoint(self.characterView.bounds, inCharacter)) {
-        return self.characterView;
+    for (UIView *subview in [self.subviews reverseObjectEnumerator]) {
+        if (![subview isKindOfClass:[COCharacterView class]] || subview.hidden) {
+            continue;
+        }
+        CGPoint inCharacter = [self convertPoint:point toView:subview];
+        if (CGRectContainsPoint(subview.bounds, inCharacter)) {
+            return subview;
+        }
     }
     return nil;
 }
@@ -96,17 +275,13 @@ static void SpringBoardLockStatusChanged
 
 @implementation HUDRootViewController {
     COHUDRootView *_rootView;
-    UIView *_characterView;
-    UIImageView *_imageView;
+    NSMutableDictionary<NSString *, COCharacterView *> *_characterViews;
     UILabel *_placeholderLabel;
-    UIPanGestureRecognizer *_panGestureRecognizer;
     FBSOrientationObserver *_orientationObserver;
     UIInterfaceOrientation _orientation;
     NSDictionary *_settings;
-    NSString *_loadedCharacterID;
-    NSDate *_loadedImageModified;
     BOOL _isLocked;
-    BOOL _isDragging;
+    NSString *_draggingCharacterID;
 }
 
 + (BOOL)passthroughMode
@@ -129,7 +304,8 @@ static void SpringBoardLockStatusChanged
 
 - (void)resetLoopTimer
 {
-    // No periodic work: the overlay is fully event-driven (low power).
+    // Static characters are event-driven; GIF characters animate via
+    // per-frame timers in COCharacterView (paused while hidden/locked).
 }
 
 - (void)stopLoopTimer
@@ -157,6 +333,9 @@ static void SpringBoardLockStatusChanged
 
 - (void)dealloc
 {
+    for (COCharacterView *view in _characterViews.allValues) {
+        [view stopAnimation];
+    }
     [_orientationObserver invalidate];
     CFNotificationCenterRemoveEveryObserver(CFNotificationCenterGetDarwinNotifyCenter(),
                                             (__bridge const void *)self);
@@ -197,22 +376,10 @@ static void SpringBoardLockStatusChanged
 {
     [super viewDidLoad];
 
-    _characterView = [[UIView alloc] initWithFrame:CGRectMake(0, 0, 180, 180)];
-    _characterView.backgroundColor = [UIColor clearColor];
-    _characterView.opaque = NO;
-    _characterView.userInteractionEnabled = YES;
-    [_rootView addSubview:_characterView];
-    _rootView.characterView = _characterView;
+    _characterViews = [NSMutableDictionary dictionary];
 
-    _imageView = [[UIImageView alloc] initWithFrame:_characterView.bounds];
-    _imageView.contentMode = UIViewContentModeScaleAspectFit;
-    _imageView.backgroundColor = [UIColor clearColor];
-    _imageView.opaque = NO;
-    _imageView.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
-    [_characterView addSubview:_imageView];
-
-    _placeholderLabel = [[UILabel alloc] initWithFrame:_characterView.bounds];
-    _placeholderLabel.text = @"キャラ未登録\n設定アプリで\nPNGを登録してね";
+    _placeholderLabel = [[UILabel alloc] initWithFrame:CGRectMake(0, 0, 180, 120)];
+    _placeholderLabel.text = @"キャラ未登録\n設定アプリで\nPNG/GIFを登録してね";
     _placeholderLabel.numberOfLines = 0;
     _placeholderLabel.textAlignment = NSTextAlignmentCenter;
     _placeholderLabel.font = [UIFont systemFontOfSize:14 weight:UIFontWeightSemibold];
@@ -220,14 +387,8 @@ static void SpringBoardLockStatusChanged
     _placeholderLabel.backgroundColor = [[UIColor blackColor] colorWithAlphaComponent:0.45];
     _placeholderLabel.layer.cornerRadius = 16;
     _placeholderLabel.layer.masksToBounds = YES;
-    _placeholderLabel.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
-    [_characterView addSubview:_placeholderLabel];
-
-    _panGestureRecognizer = [[UIPanGestureRecognizer alloc] initWithTarget:self
-                                                                    action:@selector(panGestureRecognized:)];
-    _panGestureRecognizer.minimumNumberOfTouches = 1;
-    _panGestureRecognizer.maximumNumberOfTouches = 1;
-    [_characterView addGestureRecognizer:_panGestureRecognizer];
+    _placeholderLabel.userInteractionEnabled = NO;
+    [_rootView addSubview:_placeholderLabel];
 
     [self reloadSettings];
 }
@@ -240,17 +401,6 @@ static void SpringBoardLockStatusChanged
 
 #pragma mark - Settings
 
-- (NSDictionary *)selectedCharacter
-{
-    NSString *selectedID = _settings[COSettingsKeySelectedCharacterID];
-    for (NSDictionary *character in _settings[COSettingsKeyCharacters]) {
-        if ([character[@"id"] isEqualToString:selectedID]) {
-            return character;
-        }
-    }
-    return [_settings[COSettingsKeyCharacters] firstObject];
-}
-
 - (void)reloadSettings
 {
     _settings = COLoadSettings();
@@ -259,23 +409,55 @@ static void SpringBoardLockStatusChanged
     COCachedTouchThrough = touchThrough;
     _rootView.touchThrough = touchThrough;
 
-    // Reload the image only when the character or its file changed, so
-    // slider drags in the settings app stay cheap in this process.
-    NSDictionary *character = [self selectedCharacter];
-    NSString *characterID = character[@"id"] ?: @"";
-    NSString *imagePath = COImagePathForCharacter(character);
-    NSDate *modified = nil;
-    if (imagePath != nil) {
-        modified = [[NSFileManager defaultManager] attributesOfItemAtPath:imagePath error:nil][NSFileModificationDate];
+    NSArray *characters = _settings[COSettingsKeyCharacters];
+    NSMutableSet<NSString *> *seenIDs = [NSMutableSet set];
+
+    for (NSDictionary *character in characters) {
+        NSString *characterID = character[@"id"];
+        if (![characterID isKindOfClass:[NSString class]] || characterID.length == 0) {
+            continue;
+        }
+        [seenIDs addObject:characterID];
+        COCharacterView *view = _characterViews[characterID];
+        if (view == nil) {
+            view = [[COCharacterView alloc] initWithFrame:CGRectMake(0, 0, 180, 180)];
+            view.characterID = characterID;
+            UIPanGestureRecognizer *pan =
+                [[UIPanGestureRecognizer alloc] initWithTarget:self
+                                                        action:@selector(panGestureRecognized:)];
+            pan.minimumNumberOfTouches = 1;
+            pan.maximumNumberOfTouches = 1;
+            [view addGestureRecognizer:pan];
+            _characterViews[characterID] = view;
+            [_rootView addSubview:view];
+        }
+        // Reload the image only when its file changed, so slider drags
+        // in the settings app stay cheap in this process.
+        NSString *imagePath = COImagePathForCharacter(character);
+        NSString *kind = COCharacterKind(character);
+        NSDate *modified = nil;
+        if (imagePath != nil) {
+            modified = [[NSFileManager defaultManager] attributesOfItemAtPath:imagePath error:nil][NSFileModificationDate];
+        }
+        BOOL needsLoad = view.imageView.image == nil ||
+            ![kind isEqualToString:view.loadedKind ?: @""] ||
+            (modified != nil && ![modified isEqualToDate:view.loadedImageModified ?: [NSDate distantPast]]);
+        if (needsLoad) {
+            view.loadedImageModified = modified;
+            [view loadImageAtPath:imagePath kind:kind];
+        }
+        // Keep z-order following the character list order.
+        [_rootView bringSubviewToFront:view];
     }
-    if (![characterID isEqualToString:_loadedCharacterID ?: @""] ||
-        (modified != nil && ![modified isEqualToDate:_loadedImageModified ?: [NSDate distantPast]]))
-    {
-        _loadedCharacterID = [characterID copy];
-        _loadedImageModified = modified;
-        UIImage *image = (imagePath != nil) ? COLoadImageAtPath(imagePath, 1024) : nil;
-        _imageView.image = image;
-        _placeholderLabel.hidden = (image != nil);
+
+    // Remove views for deleted characters.
+    for (NSString *characterID in [_characterViews.allKeys copy]) {
+        if (![seenIDs containsObject:characterID]) {
+            COCharacterView *view = _characterViews[characterID];
+            [view stopAnimation];
+            [view removeFromSuperview];
+            [_characterViews removeObjectForKey:characterID];
+        }
     }
 
     [self applyLayout];
@@ -283,31 +465,42 @@ static void SpringBoardLockStatusChanged
 
 - (void)applyLayout
 {
-    if (_characterView == nil) {
+    if (_rootView == nil) {
         return;
     }
-    BOOL visible = [_settings[COSettingsKeyVisible] boolValue];
-    _characterView.hidden = !visible || _isLocked;
+    BOOL masterVisible = [_settings[COSettingsKeyVisible] boolValue];
+    CGRect bounds = self.view.bounds;
+    NSArray *characters = _settings[COSettingsKeyCharacters];
 
-    CGFloat width = MAX(40, MIN(600, [_settings[COSettingsKeySizePoints] doubleValue]));
-    CGFloat aspect = 1.0;
-    if (_imageView.image != nil && _imageView.image.size.width > 0) {
-        aspect = _imageView.image.size.height / _imageView.image.size.width;
+    _placeholderLabel.hidden = characters.count > 0 || !masterVisible || _isLocked;
+    if (!_placeholderLabel.hidden) {
+        _placeholderLabel.center = CGPointMake(CGRectGetWidth(bounds) * 0.5,
+                                               CGRectGetHeight(bounds) * 0.65);
     }
-    CGFloat height = width * aspect;
 
-    _characterView.alpha = MAX(0.1, MIN(1.0, [_settings[COSettingsKeyOpacity] doubleValue]));
+    for (NSDictionary *character in characters) {
+        COCharacterView *view = _characterViews[character[@"id"] ?: @""];
+        if (view == nil) {
+            continue;
+        }
+        BOOL visible = masterVisible && !_isLocked && [character[@"visible"] boolValue];
+        view.hidden = !visible;
+        [view setAnimationRunning:visible];
 
-    if (!_isDragging) {
-        CGRect bounds = self.view.bounds;
-        CGFloat centerX = [_settings[COSettingsKeyCenterXRatio] doubleValue] * CGRectGetWidth(bounds);
-        CGFloat centerY = [_settings[COSettingsKeyCenterYRatio] doubleValue] * CGRectGetHeight(bounds);
-        _characterView.bounds = CGRectMake(0, 0, width, height);
-        _characterView.center = CGPointMake(centerX, centerY);
-    } else {
-        CGPoint center = _characterView.center;
-        _characterView.bounds = CGRectMake(0, 0, width, height);
-        _characterView.center = center;
+        CGFloat width = MAX(40, MIN(600, [character[@"sizePoints"] doubleValue]));
+        CGFloat height = width * (view.imageAspect > 0 ? view.imageAspect : 1.0);
+        view.alpha = MAX(0.1, MIN(1.0, [character[@"opacity"] doubleValue]));
+
+        if (![character[@"id"] isEqualToString:_draggingCharacterID]) {
+            CGFloat centerX = [character[@"centerXRatio"] doubleValue] * CGRectGetWidth(bounds);
+            CGFloat centerY = [character[@"centerYRatio"] doubleValue] * CGRectGetHeight(bounds);
+            view.bounds = CGRectMake(0, 0, width, height);
+            view.center = CGPointMake(centerX, centerY);
+        } else {
+            CGPoint center = view.center;
+            view.bounds = CGRectMake(0, 0, width, height);
+            view.center = center;
+        }
     }
 }
 
@@ -321,27 +514,37 @@ static void SpringBoardLockStatusChanged
 
 - (void)panGestureRecognized:(UIPanGestureRecognizer *)sender
 {
+    COCharacterView *view = (COCharacterView *)sender.view;
+    if (![view isKindOfClass:[COCharacterView class]]) {
+        return;
+    }
     CGPoint translation = [sender translationInView:self.view];
     if (sender.state == UIGestureRecognizerStateBegan) {
-        _isDragging = YES;
+        _draggingCharacterID = view.characterID;
+        [_rootView bringSubviewToFront:view];
     } else if (sender.state == UIGestureRecognizerStateChanged) {
-        CGPoint center = _characterView.center;
+        CGPoint center = view.center;
         center.x += translation.x;
         center.y += translation.y;
         CGRect bounds = self.view.bounds;
         center.x = MAX(0, MIN(CGRectGetWidth(bounds), center.x));
         center.y = MAX(0, MIN(CGRectGetHeight(bounds), center.y));
-        _characterView.center = center;
+        view.center = center;
         [sender setTranslation:CGPointZero inView:self.view];
     } else if (sender.state == UIGestureRecognizerStateEnded ||
                sender.state == UIGestureRecognizerStateCancelled ||
                sender.state == UIGestureRecognizerStateFailed) {
-        _isDragging = NO;
+        _draggingCharacterID = nil;
         CGRect bounds = self.view.bounds;
         if (CGRectGetWidth(bounds) > 0 && CGRectGetHeight(bounds) > 0) {
             NSMutableDictionary *settings = COLoadSettings();
-            settings[COSettingsKeyCenterXRatio] = @(_characterView.center.x / CGRectGetWidth(bounds));
-            settings[COSettingsKeyCenterYRatio] = @(_characterView.center.y / CGRectGetHeight(bounds));
+            for (NSMutableDictionary *character in settings[COSettingsKeyCharacters]) {
+                if ([character[@"id"] isEqualToString:view.characterID]) {
+                    character[@"centerXRatio"] = @(view.center.x / CGRectGetWidth(bounds));
+                    character[@"centerYRatio"] = @(view.center.y / CGRectGetHeight(bounds));
+                    break;
+                }
+            }
             _settings = [settings copy];
             COSaveSettings(settings, NOTIFY_RELOAD_APP);
         }

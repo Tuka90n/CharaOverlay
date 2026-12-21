@@ -7,6 +7,7 @@
 
 #import <notify.h>
 #import <sys/stat.h>
+#import <string.h>
 #import <unistd.h>
 #import <ImageIO/ImageIO.h>
 
@@ -92,6 +93,47 @@ NSMutableDictionary *COLoadSettings(void)
     if (![settings[COSettingsKeyCharacters] isKindOfClass:[NSArray class]]) {
         settings[COSettingsKeyCharacters] = @[];
     }
+    // Normalize characters to mutable dictionaries with per-character
+    // display fields (v1.2.0 multi-character + GIF). Legacy entries
+    // inherit the old global size/opacity/position; only the selected
+    // character starts visible so an upgrade looks like before.
+    NSString *selectedID = settings[COSettingsKeySelectedCharacterID];
+    NSMutableArray *normalized = [NSMutableArray array];
+    BOOL anyVisibleField = NO;
+    for (id entry in settings[COSettingsKeyCharacters]) {
+        if ([entry isKindOfClass:[NSDictionary class]] && entry[@"visible"] != nil) {
+            anyVisibleField = YES;
+            break;
+        }
+    }
+    for (id entry in settings[COSettingsKeyCharacters]) {
+        if (![entry isKindOfClass:[NSDictionary class]]) {
+            continue;
+        }
+        NSMutableDictionary *character = [entry mutableCopy];
+        if (character[@"kind"] == nil) {
+            character[@"kind"] = COCharacterKind(character);
+        }
+        if (character[@"visible"] == nil) {
+            BOOL isSelected = [character[@"id"] isEqualToString:selectedID] ||
+                (!anyVisibleField && selectedID.length == 0 && normalized.count == 0);
+            character[@"visible"] = @(isSelected);
+        }
+        if (character[@"centerXRatio"] == nil) {
+            character[@"centerXRatio"] = settings[COSettingsKeyCenterXRatio] ?: @0.5;
+        }
+        if (character[@"centerYRatio"] == nil) {
+            character[@"centerYRatio"] = settings[COSettingsKeyCenterYRatio] ?: @0.65;
+        }
+        if (character[@"sizePoints"] == nil) {
+            character[@"sizePoints"] = settings[COSettingsKeySizePoints] ?: @180;
+        }
+        if (character[@"opacity"] == nil) {
+            character[@"opacity"] = settings[COSettingsKeyOpacity] ?: @1.0;
+        }
+        [normalized addObject:character];
+    }
+    settings[COSettingsKeyCharacters] = normalized;
     return settings;
 }
 
@@ -160,4 +202,27 @@ UIImage *COLoadImageAtPath(NSString *path, CGFloat maxDimension)
     UIImage *image = [UIImage imageWithCGImage:cgImage];
     CGImageRelease(cgImage);
     return image;
+}
+
+BOOL CODataIsGIF(NSData *data)
+{
+    if (data.length < 6) {
+        return NO;
+    }
+    const unsigned char *bytes = data.bytes;
+    return memcmp(bytes, "GIF87a", 6) == 0 || memcmp(bytes, "GIF89a", 6) == 0;
+}
+
+NSString *COCharacterKind(NSDictionary *character)
+{
+    NSString *kind = character[@"kind"];
+    if ([kind isEqualToString:@"gif"] || [kind isEqualToString:@"png"]) {
+        return kind;
+    }
+    NSString *file = character[@"file"];
+    if ([file isKindOfClass:[NSString class]] &&
+        [[file pathExtension] caseInsensitiveCompare:@"gif"] == NSOrderedSame) {
+        return @"gif";
+    }
+    return @"png";
 }

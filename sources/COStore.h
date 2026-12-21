@@ -30,14 +30,17 @@ extern NSString * const COSettingsKeyCenterYRatio;
 /// so the settings app can keep writing.
 NSString *COSharedDirectoryPath(void);
 
-/// <shared>/characters — one PNG per character.
+/// <shared>/characters — one PNG or GIF per character.
 NSString *COCharactersDirectoryPath(void);
 
 /// <shared>/settings.plist
 NSString *COSettingsFilePath(void);
 
 /// Loads settings.plist merged over defaults. Always returns a mutable
-/// dictionary with every COSettingsKey* present.
+/// dictionary with every COSettingsKey* present. Character entries are
+/// normalized to mutable dictionaries carrying per-character fields
+/// (kind/visible/centerXRatio/centerYRatio/sizePoints/opacity),
+/// migrated from the legacy global values when missing.
 NSMutableDictionary *COLoadSettings(void);
 
 /// Writes settings atomically (mode 0644, chown to mobile when root).
@@ -56,5 +59,13 @@ UIImage *CODownscaledImage(UIImage *image, CGFloat maxDimension);
 /// Loads an image file via ImageIO thumbnailing so a huge PNG never
 /// fully decodes in the resident HUD process. maxDimension in pixels.
 UIImage * _Nullable COLoadImageAtPath(NSString *path, CGFloat maxDimension);
+
+/// YES if the data starts with a GIF87a/GIF89a signature.
+BOOL CODataIsGIF(NSData *data);
+
+/// @"gif" or @"png" for a character dictionary (defaults to @"png"
+/// for entries saved before GIF support; infers from the file
+/// extension when kind is absent).
+NSString *COCharacterKind(NSDictionary *character);
 
 NS_ASSUME_NONNULL_END

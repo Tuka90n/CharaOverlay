@@ -158,22 +158,29 @@ typedef NS_ENUM(NSInteger, COSection) {
     UIImage *image = [UIImage imageWithData:data];
     if (image == nil) {
         [self showAlertWithTitle:@"読み込めませんでした"
-                         message:@"PNG画像として読み込めませんでした。別のファイルで試してください。"];
+                         message:@"画像として読み込めませんでした。別のファイルで試してください。"];
         return;
     }
-    // Store at most 1024px on the long edge: plenty for an overlay,
-    // and keeps the resident HUD process small. Alpha is preserved.
-    UIImage *stored = CODownscaledImage(image, 1024);
-    NSData *pngData = UIImagePNGRepresentation(stored);
-    if (pngData == nil) {
-        [self showAlertWithTitle:@"保存できませんでした" message:@"PNGへの変換に失敗しました。"];
-        return;
+    // GIFs are stored as-is so animation survives; the HUD downscales
+    // frames when decoding. Everything else becomes a PNG capped at
+    // 1024px on the long edge, alpha preserved.
+    BOOL isGIF = CODataIsGIF(data);
+    NSData *fileData = nil;
+    if (isGIF) {
+        fileData = data;
+    } else {
+        UIImage *stored = CODownscaledImage(image, 1024);
+        fileData = UIImagePNGRepresentation(stored);
+        if (fileData == nil) {
+            [self showAlertWithTitle:@"保存できませんでした" message:@"PNGへの変換に失敗しました。"];
+            return;
+        }
     }
 
     NSString *characterID = [[NSUUID UUID] UUIDString];
-    NSString *fileName = [characterID stringByAppendingPathExtension:@"png"];
+    NSString *fileName = [characterID stringByAppendingPathExtension:isGIF ? @"gif" : @"png"];
     NSString *path = [COCharactersDirectoryPath() stringByAppendingPathComponent:fileName];
-    if (![pngData writeToFile:path atomically:YES]) {
+    if (![fileData writeToFile:path atomically:YES]) {
         [self showAlertWithTitle:@"保存できませんでした" message:@"画像ファイルの書き込みに失敗しました。"];
         return;
     }
@@ -199,8 +206,22 @@ typedef NS_ENUM(NSInteger, COSection) {
             finalName = name;
         }
         NSMutableArray *characters = [strongSelf->_settings[COSettingsKeyCharacters] mutableCopy];
-        [characters addObject:@{@"id": characterID, @"name": finalName, @"file": fileName}];
-        strongSelf->_settings[COSettingsKeyCharacters] = [characters copy];
+        // New characters start visible, slightly offset from the last
+        // spot so simultaneous characters do not stack exactly.
+        CGFloat offset = (characters.count % 5) * 0.06;
+        NSMutableDictionary *entry = [@{
+            @"id": characterID,
+            @"name": finalName,
+            @"file": fileName,
+            @"kind": isGIF ? @"gif" : @"png",
+            @"visible": @YES,
+            @"centerXRatio": @(MIN(0.9, 0.5 + offset)),
+            @"centerYRatio": @(MIN(0.9, 0.65 + offset * 0.5)),
+            @"sizePoints": strongSelf->_settings[COSettingsKeySizePoints] ?: @180,
+            @"opacity": strongSelf->_settings[COSettingsKeyOpacity] ?: @1.0,
+        } mutableCopy];
+        [characters addObject:entry];
+        strongSelf->_settings[COSettingsKeyCharacters] = characters;
         strongSelf->_settings[COSettingsKeySelectedCharacterID] = characterID;
         [strongSelf saveSettingsAndNotifyHUD];
         [strongSelf->_tableView reloadData];
@@ -270,7 +291,9 @@ typedef NS_ENUM(NSInteger, COSection) {
     // "cannot load representation of type public.png".
     NSArray<NSString *> *registered = provider.registeredTypeIdentifiers;
     NSString *typeIdentifier = nil;
-    if ([registered containsObject:UTTypePNG.identifier]) {
+    if ([registered containsObject:UTTypeGIF.identifier]) {
+        typeIdentifier = UTTypeGIF.identifier; // keep animation
+    } else if ([registered containsObject:UTTypePNG.identifier]) {
         typeIdentifier = UTTypePNG.identifier; // keep transparency
     } else {
         for (NSString *candidate in registered) {
@@ -341,7 +364,7 @@ typedef NS_ENUM(NSInteger, COSection) {
         return;
     }
     [self showAlertWithTitle:@"読み込めませんでした"
-                     message:@"対応していない画像形式です。PNG画像を選んでください。"];
+                     message:@"対応していない画像形式です。PNG/GIF画像を選んでください。"];
 }
 
 - (void)pickFromFiles
@@ -412,8 +435,35 @@ typedef NS_ENUM(NSInteger, COSection) {
     }
 }
 
+/// Mutable dictionary of the currently selected character, or nil.
+- (NSMutableDictionary *)selectedCharacterEntry
+{
+    NSString *selectedID = _settings[COSettingsKeySelectedCharacterID];
+    for (NSMutableDictionary *character in _settings[COSettingsKeyCharacters]) {
+        if ([character[@"id"] isEqualToString:selectedID]) {
+            return character;
+        }
+    }
+    return [_settings[COSettingsKeyCharacters] firstObject];
+}
+
+- (void)characterVisibleSwitchChanged:(UISwitch *)sender
+{
+    NSArray *characters = _settings[COSettingsKeyCharacters];
+    if (sender.tag < 0 || sender.tag >= (NSInteger)characters.count) {
+        return;
+    }
+    NSMutableDictionary *character = characters[sender.tag];
+    character[@"visible"] = @(sender.isOn);
+    [self saveSettingsAndNotifyHUD];
+}
+
 - (void)sizeSliderChanged:(UISlider *)sender
 {
+    NSMutableDictionary *character = [self selectedCharacterEntry];
+    if (character != nil) {
+        character[@"sizePoints"] = @(sender.value);
+    }
     _settings[COSettingsKeySizePoints] = @(sender.value);
     _sizeValueLabel.text = [NSString stringWithFormat:@"%.0f pt", sender.value];
     [self saveSettingsAndNotifyHUD];
@@ -421,6 +471,10 @@ typedef NS_ENUM(NSInteger, COSection) {
 
 - (void)opacitySliderChanged:(UISlider *)sender
 {
+    NSMutableDictionary *character = [self selectedCharacterEntry];
+    if (character != nil) {
+        character[@"opacity"] = @(sender.value);
+    }
     _settings[COSettingsKeyOpacity] = @(sender.value);
     _opacityValueLabel.text = [NSString stringWithFormat:@"%.0f%%", sender.value * 100];
     [self saveSettingsAndNotifyHUD];
@@ -428,6 +482,11 @@ typedef NS_ENUM(NSInteger, COSection) {
 
 - (void)resetPosition
 {
+    NSMutableDictionary *character = [self selectedCharacterEntry];
+    if (character != nil) {
+        character[@"centerXRatio"] = @0.5;
+        character[@"centerYRatio"] = @0.65;
+    }
     _settings[COSettingsKeyCenterXRatio] = @0.5;
     _settings[COSettingsKeyCenterYRatio] = @0.65;
     [self saveSettingsAndNotifyHUD];
@@ -466,9 +525,9 @@ typedef NS_ENUM(NSInteger, COSection) {
 {
     switch (section) {
         case COSectionCharacters:
-            return @"透過PNGを登録できます。タップで切り替え、左スワイプで削除。画像は長辺1024pxまで縮小して保存します。";
+            return @"透過PNG/GIFを登録できます。タップで選択（サイズ・透明度の編集対象）、右のスイッチで表示/非表示（複数同時表示可）、左スワイプで削除。GIFはアニメーションしますがバッテリー消費が増えます。";
         case COSectionDisplay:
-            return @"タッチ透過をONにするとキャラへのタッチも下のアプリへ通ります。ドラッグで移動したいときはOFFにしてください。";
+            return @"サイズ・透明度・位置リセットは選択中のキャラに適用されます。タッチ透過をONにするとキャラへのタッチも下のアプリへ通ります。ドラッグで移動したいときはOFFにしてください。";
         case COSectionDanger:
             return @"表示がおかしくなったときは、ここで常駐表示を止められます。";
         case COSectionAbout:
@@ -534,18 +593,32 @@ typedef NS_ENUM(NSInteger, COSection) {
                 NSDictionary *character = characters[indexPath.row];
                 cell.textLabel.text = character[@"name"];
                 NSString *path = COImagePathForCharacter(character);
+                // First frame for GIFs (thumbnail at index 0).
                 cell.imageView.image = COLoadImageAtPath(path, 128);
                 cell.imageView.contentMode = UIViewContentModeScaleAspectFit;
                 BOOL selected = [character[@"id"] isEqualToString:_settings[COSettingsKeySelectedCharacterID]];
-                cell.accessoryType = selected ? UITableViewCellAccessoryCheckmark
-                                              : UITableViewCellAccessoryNone;
+                BOOL isGIF = [COCharacterKind(character) isEqualToString:@"gif"];
+                if (selected && isGIF) {
+                    cell.detailTextLabel.text = @"選択中・GIF";
+                } else if (selected) {
+                    cell.detailTextLabel.text = @"選択中";
+                } else if (isGIF) {
+                    cell.detailTextLabel.text = @"GIF";
+                }
+                UISwitch *visibleSwitch = [[UISwitch alloc] init];
+                visibleSwitch.on = [character[@"visible"] boolValue];
+                visibleSwitch.tag = indexPath.row;
+                [visibleSwitch addTarget:self
+                                  action:@selector(characterVisibleSwitchChanged:)
+                        forControlEvents:UIControlEventValueChanged];
+                cell.accessoryView = visibleSwitch;
                 cell.selectionStyle = UITableViewCellSelectionStyleDefault;
             } else if (indexPath.row == (NSInteger)characters.count) {
-                cell.textLabel.text = @"写真からPNGを登録";
+                cell.textLabel.text = @"写真からPNG/GIFを登録";
                 cell.textLabel.textColor = [UIColor systemBlueColor];
                 cell.selectionStyle = UITableViewCellSelectionStyleDefault;
             } else {
-                cell.textLabel.text = @"ファイルからPNGを登録";
+                cell.textLabel.text = @"ファイルからPNG/GIFを登録";
                 cell.textLabel.textColor = [UIColor systemBlueColor];
                 cell.selectionStyle = UITableViewCellSelectionStyleDefault;
             }
@@ -557,7 +630,7 @@ typedef NS_ENUM(NSInteger, COSection) {
                 _sizeSlider = [[UISlider alloc] initWithFrame:CGRectMake(0, 0, 160, 31)];
                 _sizeSlider.minimumValue = 60;
                 _sizeSlider.maximumValue = 400;
-                _sizeSlider.value = [_settings[COSettingsKeySizePoints] floatValue];
+                _sizeSlider.value = [[self selectedCharacterEntry][@"sizePoints"] floatValue] ?: [_settings[COSettingsKeySizePoints] floatValue];
                 [_sizeSlider addTarget:self
                                 action:@selector(sizeSliderChanged:)
                       forControlEvents:UIControlEventValueChanged];
@@ -569,7 +642,7 @@ typedef NS_ENUM(NSInteger, COSection) {
                 _opacitySlider = [[UISlider alloc] initWithFrame:CGRectMake(0, 0, 160, 31)];
                 _opacitySlider.minimumValue = 0.1;
                 _opacitySlider.maximumValue = 1.0;
-                _opacitySlider.value = [_settings[COSettingsKeyOpacity] floatValue];
+                _opacitySlider.value = [[self selectedCharacterEntry][@"opacity"] floatValue] ?: [_settings[COSettingsKeyOpacity] floatValue];
                 [_opacitySlider addTarget:self
                                    action:@selector(opacitySliderChanged:)
                          forControlEvents:UIControlEventValueChanged];
@@ -626,7 +699,7 @@ typedef NS_ENUM(NSInteger, COSection) {
         [[NSFileManager defaultManager] removeItemAtPath:path error:nil];
     }
     [characters removeObjectAtIndex:indexPath.row];
-    _settings[COSettingsKeyCharacters] = [characters copy];
+    _settings[COSettingsKeyCharacters] = characters;
     if ([character[@"id"] isEqualToString:_settings[COSettingsKeySelectedCharacterID]]) {
         _settings[COSettingsKeySelectedCharacterID] = [characters firstObject][@"id"] ?: @"";
     }
