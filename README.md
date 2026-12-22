@@ -144,3 +144,5 @@ OverlayKit / IOSFullScreenOverlayWindow-TrollStore のコードは
 ライセンス不明のためコピーしていません。
 
 <!-- CI retrigger: 2026-12-21 -->
+
+v1.3.2: ロック解除後にキャラが消えたままになる問題への自己回復を追加。
