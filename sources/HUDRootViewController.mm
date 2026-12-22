@@ -53,6 +53,8 @@ static void LaunchServicesApplicationStateChanged
 
 @interface HUDRootViewController ()
 - (void)applyLockState:(BOOL)isLocked;
+- (BOOL)querySystemLockState:(BOOL *)outLocked;
+- (void)refreshLockStateFromSystem;
 @end
 
 static void SpringBoardLockStatusChanged
@@ -342,6 +344,7 @@ static void SpringBoardLockStatusChanged
     UIInterfaceOrientation _orientation;
     NSDictionary *_settings;
     BOOL _isLocked;
+    NSTimer *_lockRecheckTimer;
     NSString *_draggingCharacterID;
 }
 
@@ -394,6 +397,7 @@ static void SpringBoardLockStatusChanged
 
 - (void)dealloc
 {
+    [_lockRecheckTimer invalidate];
     for (COCharacterView *view in _characterViews.allValues) {
         [view stopAnimation];
     }
@@ -464,6 +468,26 @@ static void SpringBoardLockStatusChanged
 
 - (void)reloadSettings
 {
+    // Self-heal: never trust a cached lock flag across a settings
+    // reload. If the unlock notification was missed/coalesced or raced
+    // SBGetScreenLockStatus, _isLocked could stay YES forever and every
+    // character stayed hidden until the HUD process restarted
+    // (position reset included). Re-query the real state here.
+    [self refreshLockStateFromSystem];
+    // Likewise, nothing in the reload path used to undo a stuck
+    // hidden root view/window (e.g. orientation animation interrupted
+    // while the screen was off). Force them visible on every reload;
+    // per-character visibility is re-applied in applyLayout below.
+    if (_rootView != nil) {
+        _rootView.hidden = NO;
+        _rootView.alpha = 1.0;
+        UIWindow *window = _rootView.window;
+        if (window != nil) {
+            window.hidden = NO;
+            window.alpha = 1.0;
+        }
+    }
+
     _settings = COLoadSettings();
 
     BOOL touchThrough = [_settings[COSettingsKeyTouchThrough] boolValue];
@@ -525,6 +549,16 @@ static void SpringBoardLockStatusChanged
     }
 
     [self applyLayout];
+
+    // Keep the locked-state recheck timer in sync with the state we
+    // just re-queried (e.g. HUD started while locked, or a reload
+    // discovered the unlock that the notification missed).
+    if (_isLocked && _lockRecheckTimer == nil) {
+        [self applyLockState:YES];
+    } else if (!_isLocked && _lockRecheckTimer != nil) {
+        [_lockRecheckTimer invalidate];
+        _lockRecheckTimer = nil;
+    }
 }
 
 - (void)applyLayout
@@ -549,6 +583,8 @@ static void SpringBoardLockStatusChanged
         }
         BOOL visible = masterVisible && !_isLocked && [character[@"visible"] boolValue];
         view.hidden = !visible;
+        view.imageView.hidden = NO;
+        view.imageView.alpha = 1.0;
         [view setAnimationRunning:visible];
 
         CGFloat width = MAX(40, MIN(600, [character[@"sizePoints"] doubleValue]));
@@ -568,10 +604,67 @@ static void SpringBoardLockStatusChanged
     }
 }
 
+- (BOOL)querySystemLockState:(BOOL *)outLocked
+{
+    mach_port_t sbsPort = SBSSpringBoardServerPort();
+    if (sbsPort == MACH_PORT_NULL) {
+        return NO;
+    }
+    BOOL isLocked = NO;
+    BOOL isPasscodeSet = NO;
+    SBGetScreenLockStatus(sbsPort, &isLocked, &isPasscodeSet);
+    if (outLocked != NULL) {
+        *outLocked = isLocked;
+    }
+    return YES;
+}
+
+- (void)refreshLockStateFromSystem
+{
+    BOOL isLocked = NO;
+    if ([self querySystemLockState:&isLocked]) {
+        _isLocked = isLocked;
+    }
+}
+
 - (void)applyLockState:(BOOL)isLocked
 {
     _isLocked = isLocked;
     [self applyLayout];
+    // While we believe the screen is locked, re-check the real state
+    // periodically (cheap SBS query, only in the hidden state). This
+    // recovers from a missed/coalesced unlock notification or a
+    // lock-status query that raced the actual unlock, either of which
+    // previously left all characters hidden until HUD restart.
+    [_lockRecheckTimer invalidate];
+    _lockRecheckTimer = nil;
+    if (isLocked) {
+        __weak HUDRootViewController *weakSelf = self;
+        _lockRecheckTimer = [NSTimer scheduledTimerWithTimeInterval:5.0
+                                                             repeats:YES
+                                                               block:^(NSTimer *timer) {
+            HUDRootViewController *strongSelf = weakSelf;
+            if (strongSelf == nil) {
+                [timer invalidate];
+                return;
+            }
+            BOOL nowLocked = YES;
+            if ([strongSelf querySystemLockState:&nowLocked] && !nowLocked) {
+                [strongSelf applyLockState:NO];
+            }
+        }];
+        // Also catch the short unlock race without waiting 5s.
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.6 * NSEC_PER_SEC)),
+                       dispatch_get_main_queue(), ^{
+            HUDRootViewController *strongSelf = weakSelf;
+            if (strongSelf != nil && strongSelf->_isLocked) {
+                BOOL nowLocked = YES;
+                if ([strongSelf querySystemLockState:&nowLocked] && !nowLocked) {
+                    [strongSelf applyLockState:NO];
+                }
+            }
+        });
+    }
 }
 
 #pragma mark - Drag
@@ -660,6 +753,13 @@ static inline CGRect COOrientationBounds(UIInterfaceOrientation orientation, CGR
     } completion:^(BOOL finished) {
         [weakSelf.view setHidden:NO];
     }];
+    // Safeguard: if the animation never completes (screen off /
+    // interrupted), do not leave the root view hidden forever.
+    NSTimeInterval safeguardDelay = MAX(duration, 0) + 0.5;
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(safeguardDelay * NSEC_PER_SEC)),
+                   dispatch_get_main_queue(), ^{
+        [weakSelf.view setHidden:NO];
+    });
 }
 
 - (UIInterfaceOrientationMask)supportedInterfaceOrientations
