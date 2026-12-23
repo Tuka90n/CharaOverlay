@@ -104,3 +104,11 @@ if [ -d translate-app ]; then
   (cd translate-app && VERSION= PACKAGES_DIR="$ROOT_PACKAGES" bash ./build.sh)
   ls -lh packages/
 fi
+
+# Build the separate LiveWallpaperLoop app into the same packages dir.
+if [ -d live-wallpaper-app ]; then
+  echo "===== Building LiveWallpaperLoop ====="
+  ROOT_PACKAGES="$(pwd)/packages"
+  (cd live-wallpaper-app && VERSION= PACKAGES_DIR="$ROOT_PACKAGES" bash ./build.sh)
+  ls -lh packages/
+fi
