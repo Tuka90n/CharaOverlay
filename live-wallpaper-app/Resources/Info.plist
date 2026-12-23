@@ -41,6 +41,8 @@
 	<string>public.app-category.entertainment</string>
 	<key>NSHumanReadableCopyright</key>
 	<string>Based on TrollSpeed by Lessica (MIT License). See LICENSE.</string>
+	<key>NSPhotoLibraryUsageDescription</key>
+	<string>壁紙に使う動画を写真ライブラリから取り込むためにアクセスします。</string>
 	<key>NSPrincipalClass</key>
 	<string>HUDMainApplication</string>
 	<key>UIApplicationShortcutItems</key>

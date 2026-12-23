@@ -13,7 +13,21 @@ NS_ASSUME_NONNULL_BEGIN
 
 /// Keys of the shared settings dictionary (settings.plist).
 extern NSString * const COSettingsKeyLoopEnabled;
+extern NSString * const COSettingsKeyLoopInterval;
 extern NSString * const COSettingsKeyLastBackupPath;
+extern NSString * const COSettingsKeyLastPatchReport;
+
+/// Loop interval bounds (seconds). The settling clip is 5s; the
+/// default 5.3 leaves 0.3s for the provider restart. The slider
+/// exists because the actual playback start offset on device is
+/// unknown, so the seam has to be tuned by eye in 0.1s steps.
+extern const NSTimeInterval COLoopIntervalMin;
+extern const NSTimeInterval COLoopIntervalMax;
+extern const NSTimeInterval COLoopIntervalDefault;
+
+/// Effective loop interval from settings, clamped to the bounds
+/// above (missing/invalid values fall back to the default).
+NSTimeInterval COEffectiveLoopInterval(NSDictionary *settings);
 
 /// Directory both processes can access. On device this is
 /// /var/mobile/Library/LiveWallpaperLoop. Created on demand with mode

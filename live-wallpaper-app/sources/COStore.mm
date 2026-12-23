@@ -12,7 +12,22 @@
 #import "COStore.h"
 
 NSString * const COSettingsKeyLoopEnabled = @"loopEnabled";
+NSString * const COSettingsKeyLoopInterval = @"loopInterval";
 NSString * const COSettingsKeyLastBackupPath = @"lastBackupPath";
+NSString * const COSettingsKeyLastPatchReport = @"lastPatchReport";
+
+const NSTimeInterval COLoopIntervalMin = 4.6;
+const NSTimeInterval COLoopIntervalMax = 6.0;
+const NSTimeInterval COLoopIntervalDefault = 5.3;
+
+NSTimeInterval COEffectiveLoopInterval(NSDictionary *settings)
+{
+    id value = settings[COSettingsKeyLoopInterval];
+    if (![value isKindOfClass:[NSNumber class]]) return COLoopIntervalDefault;
+    NSTimeInterval interval = [value doubleValue];
+    if (!(interval > 0)) return COLoopIntervalDefault;
+    return MIN(COLoopIntervalMax, MAX(COLoopIntervalMin, interval));
+}
 
 
 static void COFixOwnershipAndMode(NSString *path, mode_t mode)
@@ -57,6 +72,7 @@ static NSDictionary *CODefaultSettings(void)
 {
     return @{
         COSettingsKeyLoopEnabled: @NO,
+        COSettingsKeyLoopInterval: @(COLoopIntervalDefault),
     };
 }
 

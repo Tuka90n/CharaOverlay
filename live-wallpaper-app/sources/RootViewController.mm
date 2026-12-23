@@ -5,11 +5,15 @@
 //  Japanese settings UI (new code). Minimal A-method: replace a
 //  Live Photo wallpaper's settling video with the first 5 seconds
 //  of a user video at normal speed, and let the root daemon loop it
-//  by restarting PhotosPosterProvider every 5.3 seconds.
+//  by restarting PhotosPosterProvider at a tunable interval
+//  (default 5.3s). v1.0.1: interval slider, persisted patch
+//  report, PhotoKit-based Photos import.
 //
 
 #import <AVFoundation/AVFoundation.h>
 #import <AVKit/AVKit.h>
+#import <ImageIO/ImageIO.h>
+#import <Photos/Photos.h>
 #import <PhotosUI/PhotosUI.h>
 #import <UniformTypeIdentifiers/UniformTypeIdentifiers.h>
 #import <notify.h>
@@ -33,6 +37,9 @@ static BOOL gShouldToggleHUDAfterLaunch = NO;
     NSURL *_videoURL;
     NSString *_videoName;
     BOOL _busy;
+    UILabel *_intervalValueLabel; // text label of the slider row
+    BOOL _showOlderConfigs;
+    NSMutableDictionary<NSString *, UIImage *> *_thumbnailCache;
 }
 
 + (void)setShouldToggleHUDAfterLaunch:(BOOL)flag
@@ -48,6 +55,7 @@ static BOOL gShouldToggleHUDAfterLaunch = NO;
     _selectedConfig = 0;
     _configurations = @[];
     _diagnostics = @"未スキャン";
+    _thumbnailCache = [NSMutableDictionary dictionary];
 
     _tableView = [[UITableView alloc] initWithFrame:self.view.bounds
                                               style:UITableViewStyleInsetGrouped];
@@ -81,6 +89,8 @@ static BOOL gShouldToggleHUDAfterLaunch = NO;
     _configurations = [LWPoster scanConfigurationsWithDiagnostics:&diag];
     _diagnostics = diag ?: @"";
     if (_selectedConfig >= (NSInteger)_configurations.count) _selectedConfig = 0;
+    if (_selectedConfig > 0) _showOlderConfigs = YES;
+    [_thumbnailCache removeAllObjects]; // stills change on patch
     [_tableView reloadData];
 }
 
@@ -117,6 +127,23 @@ static BOOL gShouldToggleHUDAfterLaunch = NO;
     });
 }
 
+- (void)loopIntervalChanged:(UISlider *)sender
+{
+    // Snap to 0.1s steps; save live but only notify the daemon
+    // when the drag ends, so its timer is not reset repeatedly.
+    float snapped = roundf(sender.value * 10.0f) / 10.0f;
+    sender.value = snapped;
+    _settings[COSettingsKeyLoopInterval] = @(snapped);
+    COSaveSettings(_settings, NULL);
+    _intervalValueLabel.text = [NSString stringWithFormat:@"ループ間隔 %.1f秒", snapped];
+}
+
+- (void)loopIntervalChangeEnded:(UISlider *)sender
+{
+    [self loopIntervalChanged:sender];
+    COSaveSettings(_settings, NOTIFY_RELOAD_HUD);
+}
+
 - (void)importFromFiles
 {
     NSArray<UTType *> *types = @[UTTypeMovie, UTTypeVideo, UTTypeData];
@@ -129,7 +156,12 @@ static BOOL gShouldToggleHUDAfterLaunch = NO;
 
 - (void)importFromPhotos
 {
-    PHPickerConfiguration *config = [[PHPickerConfiguration alloc] init];
+    // PhotoKit-backed picker (same route that works in
+    // CharaOverlay): results carry assetIdentifier, and the video
+    // is fetched via PHImageManager instead of the item provider,
+    // which failed on device under TrollStore entitlements.
+    PHPickerConfiguration *config =
+        [[PHPickerConfiguration alloc] initWithPhotoLibrary:[PHPhotoLibrary sharedPhotoLibrary]];
     config.filter = [PHPickerFilter videosFilter];
     config.selectionLimit = 1;
     PHPickerViewController *picker =
@@ -203,8 +235,15 @@ static BOOL gShouldToggleHUDAfterLaunch = NO;
         self_->_busy = NO;
         if (backupPath != nil) {
             self_->_settings[COSettingsKeyLastBackupPath] = backupPath;
-            COSaveSettings(self_->_settings, NULL);
         }
+        NSDateFormatter *fmt = [[NSDateFormatter alloc] init];
+        fmt.dateFormat = @"MM/dd HH:mm";
+        self_->_settings[COSettingsKeyLastPatchReport] =
+            [NSString stringWithFormat:@"[%@ %@]
+%@",
+             [fmt stringFromDate:[NSDate date]],
+             success ? @"適用成功" : @"適用失敗", message ?: @""];
+        COSaveSettings(self_->_settings, NULL);
         [self_ rescan];
         if (!success) {
             [self_ showAlertWithTitle:@"適用失敗" message:message];
@@ -280,56 +319,195 @@ static BOOL gShouldToggleHUDAfterLaunch = NO;
     didFinishPicking:(NSArray<PHPickerResult *> *)results
 {
     [picker dismissViewControllerAnimated:YES completion:nil];
-    NSItemProvider *provider = results.firstObject.itemProvider;
-    if (provider == nil) return;
-    NSString *typeID = UTTypeMovie.identifier;
-    if (![provider hasItemConformingToTypeIdentifier:typeID]) {
-        typeID = provider.registeredTypeIdentifiers.firstObject;
+    PHPickerResult *result = results.firstObject;
+    if (result == nil) return;
+    if (result.assetIdentifier == nil) {
+        [self showAlertWithTitle:@"取り込み失敗"
+            message:[NSString stringWithFormat:
+                @"assetIdentifierが取得できませんでした。登録タイプ: %@\nファイルからの取り込みを試してください。",
+                [result.itemProvider.registeredTypeIdentifiers componentsJoinedByString:@", "]]];
+        return;
     }
+    PHFetchResult<PHAsset *> *fetch =
+        [PHAsset fetchAssetsWithLocalIdentifiers:@[result.assetIdentifier] options:nil];
+    PHAsset *asset = fetch.firstObject;
+    if (asset == nil) {
+        [self showAlertWithTitle:@"取り込み失敗"
+            message:[NSString stringWithFormat:
+                @"PHAssetが見つかりませんでした（%@）。写真へのアクセス許可を確認してください。",
+                result.assetIdentifier]];
+        return;
+    }
+    NSString *name = nil;
+    PHAssetResource *resource = [PHAssetResource assetResourcesForAsset:asset].firstObject;
+    if (resource.originalFilename.length > 0) name = resource.originalFilename;
+
+    PHVideoRequestOptions *options = [[PHVideoRequestOptions alloc] init];
+    options.version = PHVideoRequestOptionsVersionCurrent;
+    options.deliveryMode = PHVideoRequestOptionsDeliveryModeHighQualityFormat;
+    options.networkAccessAllowed = YES; // allow iCloud download
     __weak typeof(self) weakSelf = self;
-    [provider loadFileRepresentationForTypeIdentifier:typeID
-        completionHandler:^(NSURL *url, NSError *error) {
+    [[PHImageManager defaultManager] requestAVAssetForVideo:asset
+                                                    options:options
+                                              resultHandler:^(AVAsset *avAsset, AVAudioMix *audioMix, NSDictionary *info) {
         dispatch_async(dispatch_get_main_queue(), ^{
             __strong typeof(weakSelf) self_ = weakSelf;
             if (self_ == nil) return;
-            if (url == nil) {
+            NSError *error = info[PHImageErrorKey];
+            if (avAsset == nil) {
                 [self_ showAlertWithTitle:@"取り込み失敗"
-                    message:error.localizedDescription ?: @"不明なエラー"];
+                    message:[NSString stringWithFormat:@"動画の取得に失敗しました: %@",
+                             error.localizedDescription ?: @"不明なエラー（iCloud上の動画の場合はダウンロード完了後に再試行してください）"]];
                 return;
             }
-            // The temporary file is deleted after this handler returns.
-            [self_ adoptVideoAtURL:url name:url.lastPathComponent];
+            if ([avAsset isKindOfClass:[AVURLAsset class]]) {
+                [self_ adoptVideoAtURL:((AVURLAsset *)avAsset).URL
+                                  name:name ?: ((AVURLAsset *)avAsset).URL.lastPathComponent];
+            } else {
+                [self_ exportVideoAsset:asset name:name];
+            }
         });
     }];
+}
+
+/// Fallback when requestAVAssetForVideo does not yield a file URL
+/// (e.g. edited/slow-motion assets): export via PHImageManager.
+- (void)exportVideoAsset:(PHAsset *)asset name:(NSString *)name
+{
+    PHVideoRequestOptions *options = [[PHVideoRequestOptions alloc] init];
+    options.version = PHVideoRequestOptionsVersionCurrent;
+    options.deliveryMode = PHVideoRequestOptionsDeliveryModeHighQualityFormat;
+    options.networkAccessAllowed = YES;
+    __weak typeof(self) weakSelf = self;
+    [[PHImageManager defaultManager]
+        requestExportSessionForVideo:asset
+                             options:options
+                        exportPreset:AVAssetExportPresetHighestQuality
+                       resultHandler:^(AVAssetExportSession *exportSession, NSDictionary *info) {
+        dispatch_async(dispatch_get_main_queue(), ^{
+            __strong typeof(weakSelf) self_ = weakSelf;
+            if (self_ == nil) return;
+            NSError *error = info[PHImageErrorKey];
+            if (exportSession == nil) {
+                [self_ showAlertWithTitle:@"取り込み失敗"
+                    message:[NSString stringWithFormat:@"書き出しセッションの取得に失敗しました: %@",
+                             error.localizedDescription ?: @"不明なエラー"]];
+                return;
+            }
+            NSString *dest = [COSharedDirectoryPath()
+                stringByAppendingPathComponent:@"imported-video.mov"];
+            [[NSFileManager defaultManager] removeItemAtPath:dest error:nil];
+            exportSession.outputURL = [NSURL fileURLWithPath:dest];
+            exportSession.outputFileType = AVFileTypeQuickTimeMovie;
+            [exportSession exportAsynchronouslyWithCompletionHandler:^{
+                dispatch_async(dispatch_get_main_queue(), ^{
+                    __strong typeof(weakSelf) self2 = weakSelf;
+                    if (self2 == nil) return;
+                    if (exportSession.status != AVAssetExportSessionStatusCompleted) {
+                        [self2 showAlertWithTitle:@"取り込み失敗"
+                            message:[NSString stringWithFormat:@"動画の書き出しに失敗しました: %@",
+                                     exportSession.error.localizedDescription ?: @"不明なエラー"]];
+                        return;
+                    }
+                    self2->_videoURL = [NSURL fileURLWithPath:dest];
+                    self2->_videoName = name ?: @"imported-video.mov";
+                    [self2->_tableView reloadData];
+                });
+            }];
+        });
+    }];
+}
+
+
+#pragma mark - Wallpaper list helpers
+
+/// Section 1 layout: row 0 = scan diagnostics, row 1 = latest
+/// configuration (most recently modified, likely the current
+/// wallpaper), row 2 = expand/collapse toggle for older ones,
+/// then the older configurations when expanded. Returns the
+/// configuration index for a row, or -1 for non-config rows.
+- (NSInteger)configurationIndexForRow:(NSInteger)row
+{
+    if (_configurations.count == 0 || row == 0) return -1;
+    if (row == 1) return 0;
+    if (_configurations.count == 1 || row == 2) return -1; // toggle
+    NSInteger index = row - 2;
+    return index < (NSInteger)_configurations.count ? index : -1;
+}
+
+- (UIImage *)thumbnailForConfiguration:(LWConfiguration *)config
+{
+    UIImage *cached = _thumbnailCache[config.stillImagePath];
+    if (cached != nil) return cached;
+    UIImage *image = nil;
+    CGImageSourceRef src = CGImageSourceCreateWithURL(
+        (__bridge CFURLRef)[NSURL fileURLWithPath:config.stillImagePath], NULL);
+    if (src != NULL) {
+        NSDictionary *options = @{
+            (NSString *)kCGImageSourceCreateThumbnailFromImageAlways: @YES,
+            (NSString *)kCGImageSourceCreateThumbnailWithTransform: @YES,
+            (NSString *)kCGImageSourceThumbnailMaxPixelSize: @128,
+        };
+        CGImageRef thumb = CGImageSourceCreateThumbnailAtIndex(
+            src, 0, (__bridge CFDictionaryRef)options);
+        if (thumb != NULL) {
+            image = [UIImage imageWithCGImage:thumb];
+            CGImageRelease(thumb);
+        }
+        CFRelease(src);
+    }
+    if (image == nil) {
+        image = [UIImage systemImageNamed:@"photo"];
+    }
+    _thumbnailCache[config.stillImagePath] = image;
+    return image;
 }
 
 #pragma mark - Table
 
 - (NSInteger)numberOfSectionsInTableView:(UITableView *)tableView
 {
-    return 5;
+    return 6;
 }
 
 - (NSInteger)tableView:(UITableView *)tableView numberOfRowsInSection:(NSInteger)section
 {
     switch (section) {
-        case 0: return 3; // 状態
-        case 1: return 1 + (NSInteger)_configurations.count; // 診断 + 壁紙一覧
+        case 0: return 4; // 状態 + ループ間隔
+        case 1: {
+            // スキャン診断 + 最新 + (古い壁紙の折りたたみ)
+            NSInteger rows = 1 + (_configurations.count > 0 ? 1 : 0);
+            if (_configurations.count > 1) {
+                rows += 1 + (_showOlderConfigs ?
+                             (NSInteger)_configurations.count - 1 : 0);
+            }
+            return rows;
+        }
         case 2: return 3; // 動画
         case 3: return 2; // 適用/復元
+        case 4: return 1; // 前回適用レポート
         default: return 1; // バージョン
     }
 }
 
 - (NSString *)tableView:(UITableView *)tableView titleForHeaderInSection:(NSInteger)section
 {
-    return @[@"状態", @"Live Photo壁紙", @"動画", @"適用", @"情報"][section];
+    return @[@"状態", @"Live Photo壁紙", @"動画", @"適用", @"診断", @"情報"][section];
 }
 
 - (NSString *)tableView:(UITableView *)tableView titleForFooterInSection:(NSInteger)section
 {
+    if (section == 0) {
+        return @"ループ間隔は初期値5.3秒（5秒再生＋再起動0.3秒）。約3秒で元の壁紙が一瞬映る場合は再生開始位置のずれが考えられるため、0.1秒ずつ変えて継ぎ目が目立たない値を探してください。約5秒で暗くなる場合は自動ロック前の減光の可能性があります。バッテリー節約のため画面を起こし続ける対策は入れていません。";
+    }
+    if (section == 1) {
+        return @"一番上が最新（更新日時が最も新しい）で、現在の壁紙の可能性が高いものです。古いものは過去の壁紙の残りです。サムネイルは静止画（適用後は動画の1フレーム目）です。チェックマークが選択中です。";
+    }
     if (section == 3) {
-        return @"制限: 動画は先頭5秒のみ・通常速度で再生されます。ループの継ぎ目でフレームが跳んだり一瞬暗くなったりする場合があります。適用後は時計・ウィジェットの編集ができなくなる場合があります。壁紙を新規作成するときはループをOFFにしてください。ホーム画面は静止画のみで、音声は出ません。";
+        return @"制限: 動画は先頭5秒のみ・通常速度で再生されます。ループの継ぎ目でフレームが跳んだり一瞬元の壁紙が映ったりする場合があります（A方式の仕組み上の限界で、完全には消せない可能性があります）。適用後は時計・ウィジェットの編集ができなくなる場合があります。壁紙を新規作成するときはループをOFFにしてください。ホーム画面は静止画のみで、音声は出ません。";
+    }
+    if (section == 4) {
+        return @"前回適用時のレポートです。静止画の置換サイズ、スナップショット削除件数、Contents.jsonの書き換え有無が残ります。元の壁紙が一瞬映る場合は、この内容をそのまま教えてください。";
     }
     return nil;
 }
@@ -337,11 +515,17 @@ static BOOL gShouldToggleHUDAfterLaunch = NO;
 - (UITableViewCell *)tableView:(UITableView *)tableView
          cellForRowAtIndexPath:(NSIndexPath *)indexPath
 {
-    UITableViewCell *cell = [tableView dequeueReusableCellWithIdentifier:@"cell"];
+    BOOL isConfigRow = indexPath.section == 1 &&
+        [self configurationIndexForRow:indexPath.row] >= 0;
+    NSString *reuseID = isConfigRow ? @"configCell" : @"cell";
+    UITableViewCell *cell = [tableView dequeueReusableCellWithIdentifier:reuseID];
     if (cell == nil) {
-        cell = [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleValue1
-                                      reuseIdentifier:@"cell"];
+        cell = [[UITableViewCell alloc]
+            initWithStyle:isConfigRow ? UITableViewCellStyleSubtitle
+                                      : UITableViewCellStyleValue1
+          reuseIdentifier:reuseID];
     }
+    cell.imageView.image = nil;
     cell.accessoryType = UITableViewCellAccessoryNone;
     cell.accessoryView = nil;
     cell.selectionStyle = UITableViewCellSelectionStyleDefault;
@@ -359,13 +543,31 @@ static BOOL gShouldToggleHUDAfterLaunch = NO;
             } else if (indexPath.row == 1) {
                 cell.textLabel.text = IsHUDEnabled() ? @"常駐を停止" : @"常駐を開始";
                 cell.textLabel.textColor = self.view.tintColor;
-            } else {
-                cell.textLabel.text = @"ループ再生（5.3秒間隔）";
+            } else if (indexPath.row == 2) {
+                cell.textLabel.text = @"ループ再生";
                 UISwitch *sw = [[UISwitch alloc] init];
                 sw.on = [_settings[COSettingsKeyLoopEnabled] boolValue];
                 [sw addTarget:self action:@selector(loopSwitchChanged:)
              forControlEvents:UIControlEventValueChanged];
                 cell.accessoryView = sw;
+                cell.selectionStyle = UITableViewCellSelectionStyleNone;
+            } else {
+                NSTimeInterval interval = COEffectiveLoopInterval(_settings);
+                cell.textLabel.text =
+                    [NSString stringWithFormat:@"ループ間隔 %.1f秒", interval];
+                _intervalValueLabel = cell.textLabel;
+                UISlider *slider = [[UISlider alloc]
+                    initWithFrame:CGRectMake(0, 0, 150, 31)];
+                slider.minimumValue = COLoopIntervalMin;
+                slider.maximumValue = COLoopIntervalMax;
+                slider.value = interval;
+                [slider addTarget:self action:@selector(loopIntervalChanged:)
+                 forControlEvents:UIControlEventValueChanged];
+                [slider addTarget:self action:@selector(loopIntervalChangeEnded:)
+                 forControlEvents:UIControlEventTouchUpInside |
+                                  UIControlEventTouchUpOutside |
+                                  UIControlEventTouchCancel];
+                cell.accessoryView = slider;
                 cell.selectionStyle = UITableViewCellSelectionStyleNone;
             }
             break;
@@ -376,19 +578,39 @@ static BOOL gShouldToggleHUDAfterLaunch = NO;
                 cell.textLabel.numberOfLines = 0;
                 cell.textLabel.font = [UIFont systemFontOfSize:12];
                 cell.detailTextLabel.text = @"再スキャン";
-            } else {
-                LWConfiguration *config = _configurations[indexPath.row - 1];
-                NSDateFormatter *fmt = [[NSDateFormatter alloc] init];
-                fmt.dateFormat = @"MM/dd HH:mm";
-                cell.textLabel.text = [NSString stringWithFormat:@"壁紙 %@",
-                    [config.configurationID substringToIndex:
-                        MIN((NSUInteger)8, config.configurationID.length)]];
-                cell.detailTextLabel.text = [NSString stringWithFormat:@"%@%@",
-                    config.modificationDate ? [fmt stringFromDate:config.modificationDate] : @"日時不明",
-                    config.hasSettlingVideo ? @"" : @"（動画なし）"];
-                if (indexPath.row - 1 == _selectedConfig) {
-                    cell.accessoryType = UITableViewCellAccessoryCheckmark;
-                }
+                break;
+            }
+            NSInteger configIndex = [self configurationIndexForRow:indexPath.row];
+            if (configIndex < 0) {
+                // Expand/collapse toggle for older configurations.
+                cell.textLabel.text = [NSString stringWithFormat:
+                    _showOlderConfigs ? @"古い壁紙を隠す（%lu件）" : @"古い壁紙を表示（%lu件）",
+                    (unsigned long)_configurations.count - 1];
+                cell.textLabel.textColor = self.view.tintColor;
+                cell.detailTextLabel.text = _showOlderConfigs ? @"⌃" : @"⌄";
+                break;
+            }
+            LWConfiguration *config = _configurations[configIndex];
+            NSDateFormatter *fmt = [[NSDateFormatter alloc] init];
+            fmt.dateFormat = @"yyyy/MM/dd HH:mm";
+            NSString *shortID = [config.configurationID substringToIndex:
+                MIN((NSUInteger)8, config.configurationID.length)];
+            BOOL selected = configIndex == _selectedConfig;
+            cell.textLabel.text = configIndex == 0 ?
+                @"最新（現在の可能性）" :
+                [NSString stringWithFormat:@"壁紙 %@", shortID];
+            cell.detailTextLabel.text = [NSString stringWithFormat:@"%@ ・ ID %@%@%@",
+                config.modificationDate ?
+                    [fmt stringFromDate:config.modificationDate] : @"日時不明",
+                shortID,
+                config.hasSettlingVideo ? @"" : @" ・ 動画なし",
+                selected ? @" ・ 選択中" : @""];
+            cell.imageView.image = [self thumbnailForConfiguration:config];
+            cell.imageView.contentMode = UIViewContentModeScaleAspectFill;
+            cell.imageView.clipsToBounds = YES;
+            cell.imageView.layer.cornerRadius = 6;
+            if (selected) {
+                cell.accessoryType = UITableViewCellAccessoryCheckmark;
             }
             break;
         }
@@ -417,6 +639,15 @@ static BOOL gShouldToggleHUDAfterLaunch = NO;
             }
             break;
         }
+        case 4: {
+            NSString *report = _settings[COSettingsKeyLastPatchReport];
+            cell.textLabel.text = [report isKindOfClass:[NSString class]] &&
+                report.length > 0 ? report : @"まだ適用レポートはありません";
+            cell.textLabel.numberOfLines = 0;
+            cell.textLabel.font = [UIFont systemFontOfSize:12];
+            cell.selectionStyle = UITableViewCellSelectionStyleNone;
+            break;
+        }
         default: {
             NSDictionary *info = [NSBundle mainBundle].infoDictionary;
             cell.textLabel.text = @"バージョン";
@@ -438,7 +669,12 @@ static BOOL gShouldToggleHUDAfterLaunch = NO;
     } else if (indexPath.section == 1 && indexPath.row == 0) {
         [self rescan];
     } else if (indexPath.section == 1) {
-        _selectedConfig = indexPath.row - 1;
+        NSInteger configIndex = [self configurationIndexForRow:indexPath.row];
+        if (configIndex >= 0) {
+            _selectedConfig = configIndex;
+        } else {
+            _showOlderConfigs = !_showOlderConfigs;
+        }
         [_tableView reloadData];
     } else if (indexPath.section == 2 && indexPath.row == 0) {
         [self importFromFiles];

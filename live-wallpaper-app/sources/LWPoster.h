@@ -25,6 +25,8 @@ NS_ASSUME_NONNULL_BEGIN
 @property (nonatomic, strong, nullable) NSDate *modificationDate;
 /// Whether portrait-layer_settling-video.MOV exists.
 @property (nonatomic, assign) BOOL hasSettlingVideo;
+/// Full path of portrait-layer_background.HEIC (thumbnail source).
+@property (nonatomic, copy) NSString *stillImagePath;
 @end
 
 @interface LWPoster : NSObject
@@ -38,11 +40,14 @@ NS_ASSUME_NONNULL_BEGIN
 /// Backs up the configuration's current media, then replaces the
 /// settling video with the first 5 seconds of videoURL exported
 /// without any time scaling (normal speed preserved), regenerates
-/// the still images from the first frame, and removes segmentation
-/// proxies / snapshots when identifiable. Contents.json is backed
-/// up but intentionally left unchanged in this minimal version:
-/// its layer schema is undocumented, and the existing Live Photo
-/// layers already reference the same file names we replace.
+/// the still images from the first frame (verified by size after
+/// writing), and recursively removes snapshot/preview/thumbnail/
+/// segmentation-proxy assets in the configuration so they cannot
+/// flash the original wallpaper on a provider restart.
+/// Contents.json is minimally rewritten when it parses and its
+/// layers are recognizable (background still below settling
+/// video, parallax/depth off); otherwise it is preserved. Either
+/// way the message reports what happened, with file sizes.
 /// Completion is called on the main queue. On success backupPath is
 /// the backup directory that restoreBackupAtPath: can consume.
 + (void)patchConfiguration:(LWConfiguration *)configuration

@@ -5,24 +5,37 @@
 //  Invisible root daemon. It draws nothing and passes all touches
 //  through; its only job is the wallpaper loop: while loopEnabled
 //  and the screen is on (brightness > 0.1), kill PhotosPosterProvider
-//  every 5.3 seconds so the Live Photo wallpaper video restarts.
-//  The lock screen IS the locked state, so locking must not stop
-//  the loop; only a dark screen does.
+//  at the configured interval (default 5.3s, slider 4.6-6.0s) so
+//  the Live Photo wallpaper video restarts. The interval is
+//  re-read from settings every tick and a monotonic-clock guard
+//  prevents kills closer together than the interval, because the
+//  device report showed irregular ~3-5s seams. The lock screen IS
+//  the locked state, so locking must not stop the loop; only a
+//  dark screen does. Deliberately no keep-awake: dimming around
+//  5s is most likely auto-lock dimming, and fighting it would
+//  cost battery.
 //
 //  New code for LiveWallpaperLoop on the TrollSpeed (MIT) HUD base.
 //
 
 #import <notify.h>
 #import <signal.h>
+#import <time.h>
 
 #import "HUDRootViewController.h"
 #import "COStore.h"
 #import "LWPoster.h"
 
-static const NSTimeInterval LWLoopInterval = 5.3;
+static NSTimeInterval LWMonotonicNow(void)
+{
+    struct timespec ts;
+    clock_gettime(CLOCK_MONOTONIC, &ts);
+    return ts.tv_sec + ts.tv_nsec / 1e9;
+}
 
 @implementation HUDRootViewController {
     NSTimer *_loopTimer;
+    NSTimeInterval _lastKillAt; // monotonic; 0 = never
 }
 
 + (BOOL)passthroughMode
@@ -65,11 +78,18 @@ static const NSTimeInterval LWLoopInterval = 5.3;
     _loopTimer = nil;
     NSDictionary *settings = COLoadSettings();
     if (![settings[COSettingsKeyLoopEnabled] boolValue]) return;
-    _loopTimer = [NSTimer scheduledTimerWithTimeInterval:LWLoopInterval
+    [self scheduleNextTickAfter:COEffectiveLoopInterval(settings)];
+}
+
+- (void)scheduleNextTickAfter:(NSTimeInterval)delay
+{
+    [_loopTimer invalidate];
+    _loopTimer = [NSTimer scheduledTimerWithTimeInterval:MAX(0.1, delay)
                                                   target:self
                                                 selector:@selector(loopTimerFired)
                                                 userInfo:nil
-                                                 repeats:YES];
+                                                 repeats:NO];
+    _loopTimer.tolerance = 0.02; // keep the seam timing tight
 }
 
 - (void)stopLoopTimer
@@ -80,15 +100,32 @@ static const NSTimeInterval LWLoopInterval = 5.3;
 
 - (void)loopTimerFired
 {
-    // Re-check the setting each tick so a missed notification
-    // cannot keep the loop running after it was turned off.
+    // Re-read settings each tick: a missed notification must not
+    // keep the loop running after it was turned off, and slider
+    // changes apply from the next tick.
     NSDictionary *settings = COLoadSettings();
     if (![settings[COSettingsKeyLoopEnabled] boolValue]) {
         [self stopLoopTimer];
         return;
     }
-    if ([UIScreen mainScreen].brightness <= 0.1) return; // screen off
+    NSTimeInterval interval = COEffectiveLoopInterval(settings);
+    if ([UIScreen mainScreen].brightness <= 0.1) {
+        // Screen off (or auto-lock dimming): skip this kill and
+        // check again after one interval. No keep-awake.
+        [self scheduleNextTickAfter:interval];
+        return;
+    }
+    NSTimeInterval now = LWMonotonicNow();
+    NSTimeInterval sinceKill = _lastKillAt > 0 ? now - _lastKillAt : interval;
+    if (sinceKill < interval - 0.05) {
+        // Guard against double/early kills (timer coalescing,
+        // reload races): wait out the remainder of the interval.
+        [self scheduleNextTickAfter:interval - sinceKill];
+        return;
+    }
     [LWPoster killProcessesNamed:@"PhotosPosterProvider" signal:SIGKILL];
+    _lastKillAt = now;
+    [self scheduleNextTickAfter:interval];
 }
 
 @end
