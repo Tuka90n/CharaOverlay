@@ -60,7 +60,9 @@ if [ "$STATUS" -ne 0 ]; then
   echo "===== xcodebuild failed (exit $STATUS): error lines =====" >&2
   grep -n "error:" build.log | head -50 >&2 || true
   # Also emit GitHub Actions annotations so errors are readable via API
-  grep "error:" build.log | head -30 | while IFS= read -r line; do
+  # Include linker diagnostics: "Undefined symbols" block + following
+  # symbol lines + ld: lines, so the cause is readable via annotations.
+  awk '/error:|Undefined symbols|symbol\(s\) not found|^ld:|clang: error/ {print; if (/Undefined symbols/) n=25; next} n>0 {print; n--}' build.log | head -60 | while IFS= read -r line; do
     esc=$(printf '%s' "$line" | sed 's/%/%25/g')
     echo "::error::$esc"
   done || true

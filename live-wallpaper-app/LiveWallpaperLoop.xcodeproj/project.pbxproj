@@ -31,6 +31,8 @@
 		C0A1000E2C0000010000000E /* Vision.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = C0A1000D2C0000010000000D /* Vision.framework */; };
 		C0A100162C00000100000016 /* AVFoundation.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = C0A100152C00000100000015 /* AVFoundation.framework */; };
 		C0A100192C00000100000019 /* AVKit.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = C0A100182C00000100000018 /* AVKit.framework */; };
+		C0A100212C00000100000021 /* ImageIO.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = C0A100202C00000100000020 /* ImageIO.framework */; };
+		C0A100232C00000100000023 /* libproc.tbd in Frameworks */ = {isa = PBXBuildFile; fileRef = C0A100222C00000100000022 /* libproc.tbd */; };
 		C0A100082C00000100000008 /* UniformTypeIdentifiers.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = C0A100062C00000100000006 /* UniformTypeIdentifiers.framework */; };
 		CC654E3D2DABD9C200D54F83 /* icon.png in Resources */ = {isa = PBXBuildFile; fileRef = CC711D922B5BFE66007235A6 /* icon.png */; };
 		CC654E3E2DABD9C200D54F83 /* InfoPlist.strings in Resources */ = {isa = PBXBuildFile; fileRef = CC711D8E2B5BFD50007235A6 /* InfoPlist.strings */; };
@@ -61,6 +63,8 @@
 		C0A1000F2C0000010000000F /* Vision.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = C0A1000D2C0000010000000D /* Vision.framework */; };
 		C0A100172C00000100000017 /* AVFoundation.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = C0A100152C00000100000015 /* AVFoundation.framework */; };
 		C0A1001A2C0000010000001A /* AVKit.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = C0A100182C00000100000018 /* AVKit.framework */; };
+		C0A100242C00000100000024 /* ImageIO.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = C0A100202C00000100000020 /* ImageIO.framework */; };
+		C0A100252C00000100000025 /* libproc.tbd in Frameworks */ = {isa = PBXBuildFile; fileRef = C0A100222C00000100000022 /* libproc.tbd */; };
 		C0A1001B2C0000010000001B /* UniformTypeIdentifiers.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = C0A100062C00000100000006 /* UniformTypeIdentifiers.framework */; };
 		CC711D9A2B5BFF2F007235A6 /* BackBoardServices.tbd in Frameworks */ = {isa = PBXBuildFile; fileRef = CC711D972B5BFF2F007235A6 /* BackBoardServices.tbd */; };
 		CC711D9C2B5C0032007235A6 /* IOKit.tbd in Frameworks */ = {isa = PBXBuildFile; fileRef = CC711D9B2B5C0032007235A6 /* IOKit.tbd */; };
@@ -142,6 +146,8 @@
 		C0A100062C00000100000006 /* UniformTypeIdentifiers.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = UniformTypeIdentifiers.framework; path = System/Library/Frameworks/UniformTypeIdentifiers.framework; sourceTree = SDKROOT; };
 		C0A100152C00000100000015 /* AVFoundation.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = AVFoundation.framework; path = System/Library/Frameworks/AVFoundation.framework; sourceTree = SDKROOT; };
 		C0A100182C00000100000018 /* AVKit.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = AVKit.framework; path = System/Library/Frameworks/AVKit.framework; sourceTree = SDKROOT; };
+		C0A100202C00000100000020 /* ImageIO.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = ImageIO.framework; path = System/Library/Frameworks/ImageIO.framework; sourceTree = SDKROOT; };
+		C0A100222C00000100000022 /* libproc.tbd */ = {isa = PBXFileReference; lastKnownFileType = "sourcecode.text-based-dylib-definition"; name = libproc.tbd; path = usr/lib/libproc.tbd; sourceTree = SDKROOT; };
 		CC711D972B5BFF2F007235A6 /* BackBoardServices.tbd */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = "sourcecode.text-based-dylib-definition"; path = BackBoardServices.tbd; sourceTree = "<group>"; };
 		CC711D9B2B5C0032007235A6 /* IOKit.tbd */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = "sourcecode.text-based-dylib-definition"; path = IOKit.tbd; sourceTree = "<group>"; };
 		CC711D9D2B5C0081007235A6 /* AssertionServices.tbd */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = "sourcecode.text-based-dylib-definition"; path = AssertionServices.tbd; sourceTree = "<group>"; };
@@ -165,6 +171,8 @@
 				C0A1000E2C0000010000000E /* Vision.framework in Frameworks */,
 				C0A100162C00000100000016 /* AVFoundation.framework in Frameworks */,
 				C0A100192C00000100000019 /* AVKit.framework in Frameworks */,
+				C0A100212C00000100000021 /* ImageIO.framework in Frameworks */,
+				C0A100232C00000100000023 /* libproc.tbd in Frameworks */,
 				C0A100082C00000100000008 /* UniformTypeIdentifiers.framework in Frameworks */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
@@ -183,6 +191,8 @@
 				C0A1000F2C0000010000000F /* Vision.framework in Frameworks */,
 				C0A100172C00000100000017 /* AVFoundation.framework in Frameworks */,
 				C0A1001A2C0000010000001A /* AVKit.framework in Frameworks */,
+				C0A100242C00000100000024 /* ImageIO.framework in Frameworks */,
+				C0A100252C00000100000025 /* libproc.tbd in Frameworks */,
 				C0A1001B2C0000010000001B /* UniformTypeIdentifiers.framework in Frameworks */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
@@ -321,6 +331,8 @@
 				C0A100062C00000100000006 /* UniformTypeIdentifiers.framework */,
 				C0A100152C00000100000015 /* AVFoundation.framework */,
 				C0A100182C00000100000018 /* AVKit.framework */,
+				C0A100202C00000100000020 /* ImageIO.framework */,
+				C0A100222C00000100000022 /* libproc.tbd */,
 			);
 			path = libraries;
 			sourceTree = "<group>";
