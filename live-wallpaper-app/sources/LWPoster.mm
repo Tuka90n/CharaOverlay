@@ -265,6 +265,40 @@ static NSString * const LWContentsJSONName = @"Contents.json";
 }
 
 
+/// Extract a still frame, trying several timestamps with infinite
+/// tolerance. Exact-time extraction at kCMTimeZero fails on some
+/// assets ("操作を完了できませんでした") even though the video itself
+/// exports fine, so fall through 0 / 0.1 / 0.5 / mid-clip.
+/// Returns NULL and appends per-attempt errors to log on failure.
++ (CGImageRef)extractFrameFromAsset:(AVAsset *)asset
+                              label:(NSString *)label
+                           duration:(double)duration
+                                log:(NSMutableString *)log
+{
+    AVAssetImageGenerator *gen =
+        [[AVAssetImageGenerator alloc] initWithAsset:asset];
+    gen.appliesPreferredTrackTransform = YES;
+    gen.requestedTimeToleranceBefore = kCMTimePositiveInfinity;
+    gen.requestedTimeToleranceAfter = kCMTimePositiveInfinity;
+    double times[] = {0.0, 0.1, 0.5, duration / 2.0};
+    for (int i = 0; i < 4; i++) {
+        double t = times[i];
+        if (t > 0 && duration > 0 && t >= duration) continue;
+        NSError *err = nil;
+        CMTime actual = kCMTimeInvalid;
+        CGImageRef frame = [gen copyCGImageAtTime:CMTimeMakeWithSeconds(t, 600)
+                                       actualTime:&actual error:&err];
+        if (frame != NULL) {
+            [log appendFormat:@"静止画フレーム取得: %@ %.2f秒地点（実際 %.2f秒）で成功\n",
+             label, t, CMTimeGetSeconds(actual)];
+            return frame;
+        }
+        [log appendFormat:@"静止画フレーム取得失敗: %@ %.2f秒地点: %@\n",
+         label, t, err.localizedDescription ?: @"不明なエラー"];
+    }
+    return NULL;
+}
+
 #pragma mark - Patch helpers (v1.0.1: still-flash countermeasures)
 
 + (unsigned long long)fileSizeAtPath:(NSString *)path
@@ -534,10 +568,19 @@ static NSString * const LWContentsJSONName = @"Contents.json";
             // Stills from the first frame, verified after writing:
             // a stale original still is the prime suspect when the
             // old wallpaper flashes during a provider restart.
-            AVAssetImageGenerator *gen =
-                [[AVAssetImageGenerator alloc] initWithAsset:asset];
-            gen.appliesPreferredTrackTransform = YES;
-            CGImageRef frame = [gen copyCGImageAtTime:kCMTimeZero actualTime:NULL error:&err];
+            CGImageRef frame = [self extractFrameFromAsset:asset
+                                                      label:@"元動画"
+                                                   duration:clip log:log];
+            if (frame == NULL) {
+                // The exported MOV is a fresh, simple file; frame
+                // extraction often succeeds there when the source
+                // (e.g. a screen recording) refuses.
+                AVURLAsset *exportedAsset = [AVURLAsset
+                    URLAssetWithURL:[NSURL fileURLWithPath:tmpVideo] options:nil];
+                frame = [self extractFrameFromAsset:exportedAsset
+                                              label:@"書き出し動画"
+                                           duration:clip log:log];
+            }
             if (frame != NULL) {
                 CGSize pSize = [self pixelSizeOfImageAtPath:portrait
                                                    fallback:CGSizeMake(1170, 2532)];
@@ -546,6 +589,13 @@ static NSString * const LWContentsJSONName = @"Contents.json";
                 BOOL pOK = [self writeStillFromImage:frame toPath:portrait
                                           targetSize:pSize error:&err];
                 unsigned long long portraitAfter = [self fileSizeAtPath:portrait];
+                if (pOK) {
+                    CGSize check = [self pixelSizeOfImageAtPath:portrait
+                                                       fallback:CGSizeZero];
+                    pOK = check.width > 0 && check.height > 0;
+                    if (!pOK) err = [NSError errorWithDomain:@"LWPoster" code:1
+                        userInfo:@{NSLocalizedDescriptionKey: @"置換後の静止画を画像として読めません"}];
+                }
                 [log appendFormat:@"縦静止画: %llu → %llu bytes%@\n",
                  portraitBefore, portraitAfter,
                  pOK && portraitAfter > 0 ? @"（置換確認）" :
@@ -553,14 +603,20 @@ static NSString * const LWContentsJSONName = @"Contents.json";
                 BOOL lOK = [self writeStillFromImage:frame toPath:landscape
                                           targetSize:lSize error:&err];
                 unsigned long long landscapeAfter = [self fileSizeAtPath:landscape];
+                if (lOK) {
+                    CGSize check = [self pixelSizeOfImageAtPath:landscape
+                                                       fallback:CGSizeZero];
+                    lOK = check.width > 0 && check.height > 0;
+                    if (!lOK) err = [NSError errorWithDomain:@"LWPoster" code:2
+                        userInfo:@{NSLocalizedDescriptionKey: @"置換後の静止画を画像として読めません"}];
+                }
                 [log appendFormat:@"横静止画: %llu → %llu bytes%@\n",
                  landscapeBefore, landscapeAfter,
                  lOK && landscapeAfter > 0 ? @"（置換確認）" :
                      [NSString stringWithFormat:@"（生成失敗: %@）", err.localizedDescription ?: @"サイズ0"]];
                 CGImageRelease(frame);
             } else {
-                [log appendFormat:@"1フレーム目取得失敗: %@（元の静止画が残ります。一瞬元の壁紙が映る原因になります）\n",
-                 err.localizedDescription];
+                [log appendString:@"静止画フレーム取得に全て失敗（元の静止画が残ります。一瞬元の壁紙が映る原因になります）\n"];
             }
 
             // Remove snapshot/preview/thumbnail assets anywhere in
