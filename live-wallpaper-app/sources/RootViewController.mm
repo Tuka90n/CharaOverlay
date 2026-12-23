@@ -239,8 +239,7 @@ static BOOL gShouldToggleHUDAfterLaunch = NO;
         NSDateFormatter *fmt = [[NSDateFormatter alloc] init];
         fmt.dateFormat = @"MM/dd HH:mm";
         self_->_settings[COSettingsKeyLastPatchReport] =
-            [NSString stringWithFormat:@"[%@ %@]
-%@",
+            [NSString stringWithFormat:@"[%@ %@]\n%@",
              [fmt stringFromDate:[NSDate date]],
              success ? @"適用成功" : @"適用失敗", message ?: @""];
         COSaveSettings(self_->_settings, NULL);
