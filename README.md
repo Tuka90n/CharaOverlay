@@ -146,3 +146,5 @@ OverlayKit / IOSFullScreenOverlayWindow-TrollStore のコードは
 <!-- CI retrigger: 2026-12-21 -->
 
 v1.3.2: ロック解除後にキャラが消えたままになる問題への自己回復を追加。
+
+LiveWallpaperLoop v1.0.0: Live Photo壁紙の動画差し替え＋ループ常駐。
