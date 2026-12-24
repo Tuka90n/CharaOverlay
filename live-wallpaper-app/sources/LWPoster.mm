@@ -37,7 +37,6 @@ static NSString * const LWContentsJSONName = @"Contents.json";
 @interface LWPoster ()
 + (NSString *)backupsDirectory;
 + (BOOL)copyFileAtPath:(NSString *)src toPath:(NSString *)dst error:(NSError **)error;
-+ (void)removeSnapshotAssetsForConfig:(LWConfiguration *)config log:(NSMutableString *)log;
 @end
 
 @implementation LWPoster
@@ -204,91 +203,108 @@ static NSString * const LWContentsJSONName = @"Contents.json";
 }
 
 
-/// Synchronous single-backup restore used by repair. Returns log line.
-+ (BOOL)restoreBackupSyncAtPath:(NSString *)backupPath log:(NSMutableString *)log
+#pragma mark - Reset wallpaper data (v1.0.6)
+
+/// All existing PhotosPosterProvider configurations directories
+/// across store versions. Diagnostics receives container/store info.
++ (NSArray<NSString *> *)configurationsDirectoriesWithDiagnostics:(NSMutableString *)diag
 {
-    NSDictionary *meta = [NSDictionary dictionaryWithContentsOfFile:
-        [backupPath stringByAppendingPathComponent:@"meta.plist"]];
-    NSString *layerStack = meta[@"layerStackPath"];
-    NSString *configID = meta[@"configurationID"];
-    NSString *shortID = [configID isKindOfClass:[NSString class]] && configID.length > 8 ?
-        [configID substringToIndex:8] : (configID ?: @"不明");
-    if (![layerStack isKindOfClass:[NSString class]] ||
-        ![[NSFileManager defaultManager] fileExistsAtPath:layerStack]) {
-        [log appendFormat:@"壁紙 %@: 復元先が見つからないためスキップ（%@）\n",
-         shortID, layerStack ?: @"(不明)"];
-        return NO;
+    NSMutableArray<NSString *> *dirs = [NSMutableArray array];
+    NSFileManager *fm = [NSFileManager defaultManager];
+    NSString *container = [self posterBoardContainerPathWithDiagnostics:diag];
+    if (container == nil) return dirs;
+    NSString *store = [container stringByAppendingPathComponent:
+        @"Library/Application Support/PRBPosterExtensionDataStore"];
+    NSError *error = nil;
+    NSArray<NSString *> *versions = [fm contentsOfDirectoryAtPath:store error:&error];
+    if (versions == nil) {
+        [diag appendFormat:@"データストア読込失敗: %@ (%@)\n", store, error.localizedDescription];
+        return dirs;
     }
-    for (NSString *file in @[LWSettlingVideoName, LWPortraitStillName,
-                             LWLandscapeStillName, LWContentsJSONName]) {
-        NSString *src = [backupPath stringByAppendingPathComponent:file];
-        if (![[NSFileManager defaultManager] fileExistsAtPath:src]) continue;
-        NSError *error = nil;
-        if (![self copyFileAtPath:src
-                           toPath:[layerStack stringByAppendingPathComponent:file]
-                            error:&error]) {
-            [log appendFormat:@"壁紙 %@: %@ の復元失敗: %@\n",
-             shortID, file, error.localizedDescription];
-            return NO;
+    for (NSString *version in versions) {
+        NSString *configs = [[store stringByAppendingPathComponent:version]
+            stringByAppendingPathComponent:
+            @"Extensions/com.apple.PhotosUIPrivate.PhotosPosterProvider/configurations"];
+        BOOL isDir = NO;
+        if ([fm fileExistsAtPath:configs isDirectory:&isDir] && isDir) {
+            [dirs addObject:configs];
+        } else {
+            [diag appendFormat:@"%@: configurationsなし\n", version];
         }
     }
-    [log appendFormat:@"壁紙 %@: バックアップ %@ から復元\n",
-     shortID, backupPath.lastPathComponent];
-    return YES;
+    return dirs;
 }
 
-+ (void)repairAllConfigurationsWithCompletion:(void (^)(BOOL, NSString *))completion
++ (void)resetWallpaperDataWithCompletion:(void (^)(BOOL, NSString *))completion
 {
     dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
         NSMutableString *log = [NSMutableString string];
         NSFileManager *fm = [NSFileManager defaultManager];
-        NSString *backupsDir = [self backupsDirectory];
-        NSArray<NSString *> *names =
-            [[fm contentsOfDirectoryAtPath:backupsDir error:nil]
-             sortedArrayUsingSelector:@selector(compare:)];
-        // Earliest backup per configuration = original before the
-        // first patch. Later backups may already contain replaced
-        // media, so they must not win during repair.
-        NSMutableDictionary<NSString *, NSString *> *earliest =
-            [NSMutableDictionary dictionary];
-        NSInteger backupCount = 0;
-        for (NSString *name in names) {
-            NSString *dir = [backupsDir stringByAppendingPathComponent:name];
-            NSDictionary *meta = [NSDictionary dictionaryWithContentsOfFile:
-                [dir stringByAppendingPathComponent:@"meta.plist"]];
-            NSString *layerStack = meta[@"layerStackPath"];
-            if (![layerStack isKindOfClass:[NSString class]]) continue;
-            backupCount++;
-            if (earliest[layerStack] == nil) earliest[layerStack] = dir;
+        NSArray<NSString *> *dirs =
+            [self configurationsDirectoriesWithDiagnostics:log];
+        if (dirs.count == 0) {
+            [log appendString:@"リセット対象のconfigurationsが見つかりません。削除は行いません\n"];
+            NSString *message = [log copy];
+            dispatch_async(dispatch_get_main_queue(), ^{ completion(NO, message); });
+            return;
         }
-        [log appendFormat:@"バックアップ: %ld件（%lu壁紙分、最古のものを復元）\n",
-         (long)backupCount, (unsigned long)earliest.count];
+        // Archive first; abort before deleting if archiving fails,
+        // so the (possibly broken) data is never lost unarchived.
+        NSDateFormatter *fmt = [[NSDateFormatter alloc] init];
+        fmt.dateFormat = @"yyyyMMdd-HHmmss";
+        NSString *archiveRoot = [[COSharedDirectoryPath()
+            stringByAppendingPathComponent:@"reset-archive"]
+            stringByAppendingPathComponent:[fmt stringFromDate:[NSDate date]]];
+        NSString *uniqueRoot = archiveRoot;
+        NSInteger suffix = 2;
+        while ([fm fileExistsAtPath:uniqueRoot]) {
+            uniqueRoot = [NSString stringWithFormat:@"%@-%ld",
+                          archiveRoot, (long)suffix++];
+        }
+        archiveRoot = uniqueRoot;
+        NSError *error = nil;
+        if (![fm createDirectoryAtPath:archiveRoot
+           withIntermediateDirectories:YES attributes:nil error:&error]) {
+            [log appendFormat:@"退避先の作成失敗: %@（%@）。削除は行いません\n",
+             archiveRoot, error.localizedDescription];
+            NSString *message = [log copy];
+            dispatch_async(dispatch_get_main_queue(), ^{ completion(NO, message); });
+            return;
+        }
+        NSInteger configCount = 0;
+        for (NSString *configs in dirs) {
+            // .../<storeVersion>/Extensions/<provider>/configurations
+            NSString *storeVersion = [[[configs stringByDeletingLastPathComponent]
+                stringByDeletingLastPathComponent]
+                stringByDeletingLastPathComponent].lastPathComponent;
+            NSArray<NSString *> *ids =
+                [fm contentsOfDirectoryAtPath:configs error:nil];
+            configCount += (NSInteger)ids.count;
+            NSString *dest = [archiveRoot stringByAppendingPathComponent:
+                [NSString stringWithFormat:@"%@-configurations", storeVersion]];
+            if (![fm copyItemAtPath:configs toPath:dest error:&error]) {
+                [log appendFormat:@"退避失敗: %@ → %@（%@）。削除は行いません\n",
+                 configs, dest, error.localizedDescription];
+                NSString *message = [log copy];
+                dispatch_async(dispatch_get_main_queue(), ^{ completion(NO, message); });
+                return;
+            }
+            [log appendFormat:@"退避: %@（壁紙%lu件）→ %@\n",
+             configs, (unsigned long)ids.count, dest];
+        }
         BOOL ok = YES;
-        if (earliest.count == 0) {
-            [log appendString:@"復元できるバックアップがありません。スナップショット削除のみ行います\n"];
+        for (NSString *configs in dirs) {
+            if ([fm removeItemAtPath:configs error:&error]) {
+                [log appendFormat:@"削除: %@\n", configs];
+            } else {
+                ok = NO;
+                [log appendFormat:@"削除失敗: %@（%@）\n",
+                 configs, error.localizedDescription];
+            }
         }
-        for (NSString *dir in earliest.allValues) {
-            if (![self restoreBackupSyncAtPath:dir log:log]) ok = NO;
-        }
-        // Delete snapshot/preview assets in every configuration so
-        // PosterBoard regenerates them from the restored media;
-        // stale snapshots are a suspect when the Settings Live
-        // Photo list fails to load.
-        NSString *diag = nil;
-        NSArray<LWConfiguration *> *configs =
-            [self scanConfigurationsWithDiagnostics:&diag];
-        [log appendFormat:@"壁紙構成: %lu件のスナップショットを掃除\n",
-         (unsigned long)configs.count];
-        for (LWConfiguration *config in configs) {
-            NSString *shortID = config.configurationID.length > 8 ?
-                [config.configurationID substringToIndex:8] : config.configurationID;
-            [log appendFormat:@"壁紙 %@: ", shortID];
-            [self removeSnapshotAssetsForConfig:config log:log];
-        }
-        if (configs.count == 0) {
-            ok = NO;
-            [log appendFormat:@"壁紙構成が見つかりません。診断: %@\n", diag ?: @""];
-        }
+        [log appendFormat:@"リセット%@: 壁紙構成%ld件を退避して削除しました。退避先: %@\n"
+         "リスプリング後、設定アプリでLive Photo壁紙を新しく作成してください（ループはOFFのまま作成すること）。\n",
+         ok ? @"完了" : @"一部失敗", (long)configCount, archiveRoot];
         NSString *message = [log copy];
         dispatch_async(dispatch_get_main_queue(), ^{ completion(ok, message); });
     });
@@ -312,12 +328,14 @@ static NSString * const LWContentsJSONName = @"Contents.json";
     return fallback;
 }
 
-/// Center-crops image to target aspect and writes HEIC (JPEG fallback)
-/// to path, keeping the original file name.
-+ (BOOL)writeStillFromImage:(CGImageRef)image
-                     toPath:(NSString *)path
-                 targetSize:(CGSize)targetSize
-                      error:(NSError **)error
+/// Center-crops image to target aspect and renders HEIC data at
+/// exactly targetSize (the original still's pixel size). HEIC
+/// only: if HEIC encoding fails, returns nil so the caller keeps
+/// the original still instead of writing JPEG data under a .HEIC
+/// name (a suspect in wallpaper-data corruption).
++ (NSData *)stillDataFromImage:(CGImageRef)image
+                    targetSize:(CGSize)targetSize
+                         error:(NSError **)error
 {
     CGFloat srcW = CGImageGetWidth(image), srcH = CGImageGetHeight(image);
     CGFloat targetAspect = targetSize.width / targetSize.height;
@@ -332,12 +350,9 @@ static NSString * const LWContentsJSONName = @"Contents.json";
     CGImageRef cropped = CGImageCreateWithImageInRect(image, crop);
     if (cropped == NULL) cropped = CGImageRetain(image);
 
-    // Render at target size (bounded to avoid huge stills).
-    CGFloat scale = MIN(1.0, 1600.0 / MAX(targetSize.width, targetSize.height));
-    CGSize outSize = CGSizeMake(MAX(2, targetSize.width * scale),
-                                MAX(2, targetSize.height * scale));
-    UIGraphicsBeginImageContextWithOptions(outSize, YES, 1.0);
-    [[UIImage imageWithCGImage:cropped] drawInRect:CGRectMake(0, 0, outSize.width, outSize.height)];
+    UIGraphicsBeginImageContextWithOptions(targetSize, YES, 1.0);
+    [[UIImage imageWithCGImage:cropped]
+        drawInRect:CGRectMake(0, 0, targetSize.width, targetSize.height)];
     UIImage *rendered = UIGraphicsGetImageFromCurrentImageContext();
     UIGraphicsEndImageContext();
     CGImageRelease(cropped);
@@ -346,22 +361,20 @@ static NSString * const LWContentsJSONName = @"Contents.json";
     if (rendered.CGImage != NULL) {
         NSMutableData *heic = [NSMutableData data];
         CGImageDestinationRef dest = CGImageDestinationCreateWithData(
-            (__bridge CFMutableDataRef)heic, (__bridge CFStringRef)UTTypeHEIC.identifier, 1, NULL);
+            (__bridge CFMutableDataRef)heic,
+            (__bridge CFStringRef)UTTypeHEIC.identifier, 1, NULL);
         if (dest != NULL) {
             CGImageDestinationAddImage(dest, rendered.CGImage, NULL);
             if (CGImageDestinationFinalize(dest)) data = heic;
             CFRelease(dest);
         }
     }
-    if (data == nil) data = UIImageJPEGRepresentation(rendered, 0.9); // name stays .HEIC; risk noted in README
-    if (data == nil) {
-        if (error) *error = [NSError errorWithDomain:@"LWPoster" code:1
-            userInfo:@{NSLocalizedDescriptionKey: @"静止画の生成に失敗"}];
-        return NO;
+    if (data == nil && error) {
+        *error = [NSError errorWithDomain:@"LWPoster" code:1
+            userInfo:@{NSLocalizedDescriptionKey: @"HEIC静止画の生成に失敗"}];
     }
-    return [data writeToFile:path options:NSDataWritingAtomic error:error];
+    return data;
 }
-
 
 /// Extract a still frame, trying several timestamps with infinite
 /// tolerance. Exact-time extraction at kCMTimeZero fails on some
@@ -454,21 +467,7 @@ static NSString * const LWContentsJSONName = @"Contents.json";
     return result;
 }
 
-/// Solid near-black (#010001, matching the wallpaper background)
-/// still at the given size. Last resort so the ORIGINAL still is
-/// never left in place to flash at the loop seam.
-+ (CGImageRef)solidNearBlackImageWithSize:(CGSize)size
-{
-    UIGraphicsBeginImageContextWithOptions(size, YES, 1.0);
-    CGContextRef ctx = UIGraphicsGetCurrentContext();
-    CGContextSetRGBFillColor(ctx, 1.0/255.0, 0, 1.0/255.0, 1.0);
-    CGContextFillRect(ctx, CGRectMake(0, 0, size.width, size.height));
-    UIImage *img = UIGraphicsGetImageFromCurrentImageContext();
-    UIGraphicsEndImageContext();
-    return img.CGImage ? CGImageRetain(img.CGImage) : NULL;
-}
-
-#pragma mark - Patch helpers (v1.0.1: still-flash countermeasures)
+#pragma mark - Patch helpers
 
 + (unsigned long long)fileSizeAtPath:(NSString *)path
 {
@@ -491,179 +490,6 @@ static NSString * const LWContentsJSONName = @"Contents.json";
         hash *= 1099511628211ULL;
     }
     return [NSString stringWithFormat:@"%08llx", hash & 0xffffffffULL];
-}
-
-/// .../configurations/<UUID> for a configuration, derived from the
-/// layerStack path (.../<UUID>/versions/<n>/contents/<id>/output.layerStack).
-/// Falls back to the contents directory if the shape is unexpected.
-+ (NSString *)configurationDirectoryForConfig:(LWConfiguration *)config
-{
-    NSString *path = config.layerStackPath;
-    for (int i = 0; i < 5; i++) path = [path stringByDeletingLastPathComponent];
-    BOOL isDir = NO;
-    if (path.length > 0 &&
-        [[NSFileManager defaultManager] fileExistsAtPath:path isDirectory:&isDir] && isDir &&
-        [path.lastPathComponent isEqualToString:config.configurationID]) {
-        return path;
-    }
-    return [config.layerStackPath stringByDeletingLastPathComponent];
-}
-
-/// Recursively removes snapshot/preview/thumbnail/segmentation-proxy
-/// assets under the configuration directory so PosterBoard has to
-/// regenerate them from the replaced media instead of flashing the
-/// original wallpaper during a provider restart. Our four media
-/// files are never touched. Duplicate still/video files outside the
-/// layerStack are only reported (they are a flash suspect, but
-/// deleting unknown media would be destructive).
-+ (void)removeSnapshotAssetsForConfig:(LWConfiguration *)config
-                                  log:(NSMutableString *)log
-{
-    NSString *configDir = [self configurationDirectoryForConfig:config];
-    NSFileManager *fm = [NSFileManager defaultManager];
-    NSMutableArray<NSString *> *candidates = [NSMutableArray array];
-    NSMutableArray<NSString *> *duplicates = [NSMutableArray array];
-    NSDirectoryEnumerator *en = [fm enumeratorAtPath:configDir];
-    for (NSString *rel in en) {
-        NSString *name = rel.lastPathComponent;
-        NSString *lower = name.lowercaseString;
-        NSString *full = [configDir stringByAppendingPathComponent:rel];
-        BOOL isOurMedia = [name isEqualToString:LWSettlingVideoName] ||
-                          [name isEqualToString:LWPortraitStillName] ||
-                          [name isEqualToString:LWLandscapeStillName] ||
-                          [name isEqualToString:LWContentsJSONName];
-        if (isOurMedia) {
-            if (![full.stringByDeletingLastPathComponent isEqualToString:config.layerStackPath]) {
-                [duplicates addObject:rel];
-            }
-            continue;
-        }
-        if ([name isEqualToString:@"Adjusted.HEIC"] ||
-            [name isEqualToString:@"proxy.heic"] ||
-            [lower containsString:@"snapshot"] ||
-            [lower containsString:@"preview"] ||
-            [lower containsString:@"thumbnail"] ||
-            [lower containsString:@"thumb"]) {
-            [candidates addObject:rel];
-        }
-    }
-    // Deepest first so nested snapshot directories go cleanly.
-    [candidates sortUsingComparator:^NSComparisonResult(NSString *a, NSString *b) {
-        return [@(b.length) compare:@(a.length)];
-    }];
-    NSInteger removed = 0;
-    NSMutableArray<NSString *> *removedNames = [NSMutableArray array];
-    for (NSString *rel in candidates) {
-        if ([fm removeItemAtPath:[configDir stringByAppendingPathComponent:rel]
-                           error:nil]) {
-            removed++;
-            if (removedNames.count < 10) [removedNames addObject:rel];
-        }
-    }
-    [log appendFormat:@"スナップショット/プレビュー削除: %ld件", (long)removed];
-    if (removedNames.count > 0) {
-        [log appendFormat:@"（%@%@）", [removedNames componentsJoinedByString:@", "],
-         removed > (NSInteger)removedNames.count ? @" ほか" : @""];
-    }
-    [log appendString:@"\n"];
-    if (duplicates.count > 0) {
-        [log appendFormat:@"注意: layerStack外に同名メディアが%lu件あります（元の壁紙が一瞬映る原因候補）: %@\n",
-         (unsigned long)duplicates.count,
-         [[duplicates subarrayWithRange:NSMakeRange(0, MIN((NSUInteger)5, duplicates.count))]
-          componentsJoinedByString:@", "]];
-    }
-}
-
-/// Recursive Contents.json walk. Recognizes layer dictionaries by
-/// the media file names they reference, pins background stills
-/// below the settling video via zPosition, and turns existing
-/// parallax/depth values off. Unknown keys are left untouched.
-+ (void)walkContentsJSON:(id)node stats:(NSMutableDictionary *)stats
-{
-    if ([node isKindOfClass:[NSDictionary class]]) {
-        NSMutableDictionary *dict = node;
-        BOOL isVideoLayer = NO, isStillLayer = NO;
-        for (id value in dict.allValues) {
-            if (![value isKindOfClass:[NSString class]]) continue;
-            if ([value containsString:LWSettlingVideoName]) isVideoLayer = YES;
-            if ([value containsString:LWPortraitStillName] ||
-                [value containsString:LWLandscapeStillName]) isStillLayer = YES;
-        }
-        if (isVideoLayer || isStillLayer) {
-            stats[@"recognized"] = @([stats[@"recognized"] integerValue] + 1);
-            NSNumber *z = isVideoLayer ? @6 : @5;
-            if (![dict[@"zPosition"] isEqual:z]) {
-                dict[@"zPosition"] = z;
-                stats[@"changes"] = @([stats[@"changes"] integerValue] + 1);
-            }
-        }
-        for (NSString *key in dict.allKeys) {
-            NSString *lower = key.lowercaseString;
-            id value = dict[key];
-            if (([lower containsString:@"parallax"] || [lower containsString:@"depth"]) &&
-                [value isKindOfClass:[NSNumber class]] && [value doubleValue] != 0) {
-                dict[key] = @0;
-                stats[@"changes"] = @([stats[@"changes"] integerValue] + 1);
-            } else {
-                [self walkContentsJSON:value stats:stats];
-            }
-        }
-    } else if ([node isKindOfClass:[NSArray class]]) {
-        for (id item in node) [self walkContentsJSON:item stats:stats];
-    }
-}
-
-/// Minimally rewrites Contents.json when it parses and contains
-/// recognizable layer references; otherwise preserves it and says
-/// so in the log. The original is already in the backup.
-+ (void)rewriteContentsJSONForConfig:(LWConfiguration *)config
-                                 log:(NSMutableString *)log
-{
-    NSString *path = [config.layerStackPath
-        stringByAppendingPathComponent:LWContentsJSONName];
-    NSData *data = [NSData dataWithContentsOfFile:path];
-    if (data == nil) {
-        [log appendString:@"Contents.json: なし（保持）\n"];
-        return;
-    }
-    NSError *error = nil;
-    id root = [NSJSONSerialization JSONObjectWithData:data
-        options:NSJSONReadingMutableContainers | NSJSONReadingMutableLeaves
-          error:&error];
-    if (root == nil) {
-        [log appendFormat:@"Contents.json: 解析不可のため保持（%@）\n",
-         error.localizedDescription];
-        return;
-    }
-    NSMutableDictionary *stats = [@{@"recognized": @0, @"changes": @0} mutableCopy];
-    [self walkContentsJSON:root stats:stats];
-    if ([stats[@"recognized"] integerValue] == 0) {
-        [log appendString:@"Contents.json: 認識できるレイヤー参照がないため保持\n"];
-        return;
-    }
-    if ([stats[@"changes"] integerValue] == 0) {
-        [log appendFormat:@"Contents.json: レイヤー%ld件認識、変更不要のため保持\n",
-         (long)[stats[@"recognized"] integerValue]];
-        return;
-    }
-    NSData *out = [NSJSONSerialization dataWithJSONObject:root
-        options:NSJSONWritingPrettyPrinted error:&error];
-    if (out == nil || ![out writeToFile:path options:NSDataWritingAtomic error:&error]) {
-        [log appendFormat:@"Contents.json: 書き換え失敗のため元のまま（%@）\n",
-         error.localizedDescription];
-        return;
-    }
-    // Verify the rewritten file still parses.
-    id check = [NSJSONSerialization JSONObjectWithData:
-        [NSData dataWithContentsOfFile:path] options:0 error:&error];
-    if (check == nil) {
-        [log appendFormat:@"Contents.json: 書き換え後の検証に失敗（%@）。バックアップから復元してください\n",
-         error.localizedDescription];
-        return;
-    }
-    [log appendFormat:@"Contents.json: 書き換え済み（レイヤー%ld件、変更%ld件、視差/深度OFF・動画を静止画の前面へ）\n",
-     (long)[stats[@"recognized"] integerValue],
-     (long)[stats[@"changes"] integerValue]];
 }
 
 #pragma mark - Patch
@@ -759,9 +585,11 @@ static NSString * const LWContentsJSONName = @"Contents.json";
                 [log appendString:@"警告: 置換後の動画サイズが書き出しと一致しません\n"];
             }
 
-            // Stills from the first frame, verified after writing:
-            // a stale original still is the prime suspect when the
-            // old wallpaper flashes during a provider restart.
+            // v1.0.6 simple apply (back to v1.0.0): replace the
+            // stills ONLY when a frame was extracted. If extraction
+            // fails, keep the original stills untouched. No solid
+            // still, no snapshot deletion, no Contents.json rewrite:
+            // those countermeasures corrupted wallpaper data.
             CGImageRef frame = [self extractFrameFromAsset:asset
                                                       label:@"元動画"
                                                    duration:clip log:log];
@@ -780,71 +608,64 @@ static NSString * const LWContentsJSONName = @"Contents.json";
                 frame = [self captureFrameViaPlayerFromAsset:exportedAsset
                                                        label:@"書き出し動画" log:log];
             }
-            BOOL solidFallback = NO;
-            if (frame == NULL) {
-                // Never leave the original still in place: a solid
-                // near-black still cannot flash the old wallpaper.
-                CGSize pSize0 = [self pixelSizeOfImageAtPath:portrait
-                                                    fallback:CGSizeMake(1170, 2532)];
-                frame = [self solidNearBlackImageWithSize:pSize0];
-                solidFallback = frame != NULL;
-                if (solidFallback) {
-                    [log appendString:@"静止画: フレーム取得に全て失敗したため、単色（ほぼ黒 #010001）の静止画で置換します。元の壁紙が一瞬映ることはありませんが、ホーム画面の静止画は黒になります\n"];
-                }
-            }
             if (frame != NULL) {
                 CGSize pSize = [self pixelSizeOfImageAtPath:portrait
                                                    fallback:CGSizeMake(1170, 2532)];
                 CGSize lSize = [self pixelSizeOfImageAtPath:landscape
                                                    fallback:CGSizeMake(pSize.height, pSize.width)];
-                BOOL pOK = [self writeStillFromImage:frame toPath:portrait
-                                          targetSize:pSize error:&err];
-                unsigned long long portraitAfter = [self fileSizeAtPath:portrait];
-                if (pOK) {
-                    CGSize check = [self pixelSizeOfImageAtPath:portrait
-                                                       fallback:CGSizeZero];
-                    pOK = check.width > 0 && check.height > 0;
-                    if (!pOK) err = [NSError errorWithDomain:@"LWPoster" code:1
-                        userInfo:@{NSLocalizedDescriptionKey: @"置換後の静止画を画像として読めません"}];
-                }
-                [log appendFormat:@"縦静止画: %llu → %llu bytes hash %@ → %@%@%@\n",
-                 portraitBefore, portraitAfter, portraitHashBefore,
-                 [self contentHashAtPath:portrait],
-                 [portraitHashBefore isEqualToString:[self contentHashAtPath:portrait]] ?
-                     @"（同一内容）" : @"（内容変更確認）",
-                 pOK && portraitAfter > 0 ? @"（置換確認）" :
-                     [NSString stringWithFormat:@"（生成失敗: %@）", err.localizedDescription ?: @"サイズ0"]];
-                BOOL lOK = [self writeStillFromImage:frame toPath:landscape
-                                          targetSize:lSize error:&err];
-                unsigned long long landscapeAfter = [self fileSizeAtPath:landscape];
-                if (lOK) {
-                    CGSize check = [self pixelSizeOfImageAtPath:landscape
-                                                       fallback:CGSizeZero];
-                    lOK = check.width > 0 && check.height > 0;
-                    if (!lOK) err = [NSError errorWithDomain:@"LWPoster" code:2
-                        userInfo:@{NSLocalizedDescriptionKey: @"置換後の静止画を画像として読めません"}];
-                }
-                [log appendFormat:@"横静止画: %llu → %llu bytes hash %@ → %@%@%@\n",
-                 landscapeBefore, landscapeAfter, landscapeHashBefore,
-                 [self contentHashAtPath:landscape],
-                 [landscapeHashBefore isEqualToString:[self contentHashAtPath:landscape]] ?
-                     @"（同一内容）" : @"（内容変更確認）",
-                 lOK && landscapeAfter > 0 ? @"（置換確認）" :
-                     [NSString stringWithFormat:@"（生成失敗: %@）", err.localizedDescription ?: @"サイズ0"]];
+                // Generate BOTH stills before writing either, so a
+                // generation failure leaves both originals intact.
+                NSError *pErr = nil, *lErr = nil;
+                NSData *pData = [self stillDataFromImage:frame
+                                              targetSize:pSize error:&pErr];
+                NSData *lData = [self stillDataFromImage:frame
+                                              targetSize:lSize error:&lErr];
                 CGImageRelease(frame);
+                if (pData != nil && lData != nil) {
+                    BOOL pOK = [pData writeToFile:portrait
+                                          options:NSDataWritingAtomic error:&pErr];
+                    unsigned long long portraitAfter = [self fileSizeAtPath:portrait];
+                    if (pOK) {
+                        CGSize check = [self pixelSizeOfImageAtPath:portrait
+                                                           fallback:CGSizeZero];
+                        pOK = check.width > 0 && check.height > 0;
+                        if (!pOK) pErr = [NSError errorWithDomain:@"LWPoster" code:1
+                            userInfo:@{NSLocalizedDescriptionKey: @"置換後の静止画を画像として読めません"}];
+                    }
+                    [log appendFormat:@"縦静止画: %llu → %llu bytes hash %@ → %@%@%@\n",
+                     portraitBefore, portraitAfter, portraitHashBefore,
+                     [self contentHashAtPath:portrait],
+                     [portraitHashBefore isEqualToString:[self contentHashAtPath:portrait]] ?
+                         @"（同一内容）" : @"（内容変更確認）",
+                     pOK && portraitAfter > 0 ? @"（置換確認）" :
+                         [NSString stringWithFormat:@"（書き込み失敗: %@）", pErr.localizedDescription ?: @"サイズ0"]];
+                    BOOL lOK = [lData writeToFile:landscape
+                                          options:NSDataWritingAtomic error:&lErr];
+                    unsigned long long landscapeAfter = [self fileSizeAtPath:landscape];
+                    if (lOK) {
+                        CGSize check = [self pixelSizeOfImageAtPath:landscape
+                                                           fallback:CGSizeZero];
+                        lOK = check.width > 0 && check.height > 0;
+                        if (!lOK) lErr = [NSError errorWithDomain:@"LWPoster" code:2
+                            userInfo:@{NSLocalizedDescriptionKey: @"置換後の静止画を画像として読めません"}];
+                    }
+                    [log appendFormat:@"横静止画: %llu → %llu bytes hash %@ → %@%@%@\n",
+                     landscapeBefore, landscapeAfter, landscapeHashBefore,
+                     [self contentHashAtPath:landscape],
+                     [landscapeHashBefore isEqualToString:[self contentHashAtPath:landscape]] ?
+                         @"（同一内容）" : @"（内容変更確認）",
+                     lOK && landscapeAfter > 0 ? @"（置換確認）" :
+                         [NSString stringWithFormat:@"（書き込み失敗: %@）", lErr.localizedDescription ?: @"サイズ0"]];
+                } else {
+                    [log appendFormat:@"静止画: HEIC生成に失敗したため元の静止画を保持します（縦: %@ / 横: %@）\n",
+                     pErr.localizedDescription ?: @"不明",
+                     lErr.localizedDescription ?: @"不明"];
+                }
             } else {
-                [log appendString:@"静止画の置換に全て失敗（元の静止画が残ります。一瞬元の壁紙が映る原因になります）\n"];
+                [log appendString:@"静止画: フレーム取得に全て失敗したため、元の静止画をそのまま保持します（継ぎ目で元の壁紙が一瞬映る場合があります）\n"];
             }
-
-            // Remove snapshot/preview/thumbnail assets anywhere in
-            // the configuration so they regenerate from new media.
-            [self removeSnapshotAssetsForConfig:config log:log];
-
-            // Pin layer order / disable parallax+depth when the
-            // schema is recognizable; preserve otherwise.
-            [self rewriteContentsJSONForConfig:config log:log];
-
-            [log appendString:@"診断メモ: 約3秒で元の壁紙が一瞬映る場合は再生開始位置のずれ、または静止画/スナップショットの残りが考えられます。約5秒で暗くなる場合は自動ロック前の減光の可能性があります（設定→画面表示と明るさ→自動ロックを確認）。バッテリー節約のため画面を起こし続ける対策は入れていません。ループ間隔を0.1秒ずつ変えて継ぎ目が目立たない値を探してください。"];
+            [log appendString:@"Contents.json・スナップショット等の付属ファイルには触れていません（初期版方式）。\n"];
+            [log appendString:@"診断メモ: 継ぎ目で元の壁紙が一瞬映るのはA方式の限界で、完全には消せない場合があります。約5秒で暗くなる場合は自動ロック前の減光の可能性があります（設定→画面表示と明るさ→自動ロックを確認）。ループ間隔を0.1秒ずつ変えて継ぎ目が目立たない値を探してください。"];
             dispatch_async(dispatch_get_main_queue(), ^{
                 completion(YES, log, backupPath);
             });

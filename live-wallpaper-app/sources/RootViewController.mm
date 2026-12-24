@@ -6,8 +6,9 @@
 //  Live Photo wallpaper's settling video with the first 5 seconds
 //  of a user video at normal speed, and let the root daemon loop it
 //  by restarting PhotosPosterProvider at a tunable interval
-//  (default 5.3s). v1.0.1: interval slider, persisted patch
-//  report, PhotoKit-based Photos import.
+//  (default 5.3s). v1.0.6: wallpaper-data reset (archive + delete
+//  configurations) and apply reverted to the v1.0.0 simple
+//  replace; loop toggle/status kept, no respring popup.
 //
 
 #import <AVFoundation/AVFoundation.h>
@@ -340,34 +341,34 @@ static BOOL gShouldToggleHUDAfterLaunch = NO;
 }
 
 
-- (void)confirmRepair
+- (void)confirmReset
 {
     if (_busy) return;
     UIAlertController *alert = [UIAlertController
-        alertControllerWithTitle:@"壁紙データを修復しますか？"
-        message:@"設定アプリでLive Photo壁紙の一覧が読み込めない場合の修復です。\n・ループ再生をOFFにします\n・全ての壁紙を、適用前の元の状態（最古のバックアップ）に復元します\n・スナップショット/プレビューを削除して再生成させます\n・PosterBoard再起動＋リスプリング（画面が一度暗転）します\n\n差し替えた動画壁紙は元に戻ります。"
+        alertControllerWithTitle:@"壁紙データをリセットしますか？"
+        message:@"設定アプリでLive Photo壁紙の一覧が読み込めない場合のリセットです。\n・ループ再生をOFFにします\n・既存のLive Photo壁紙データをアプリ内に退避してから削除します\n・PosterBoard再起動＋リスプリング（画面が一度暗転）します\n\n既存のLive Photo壁紙は消えます。リスプリング後、設定アプリでLive Photo壁紙を新しく作成してください（作成時はループOFFのまま）。退避データはアプリ内に残りますが、自動では戻りません。"
         preferredStyle:UIAlertControllerStyleAlert];
     [alert addAction:[UIAlertAction actionWithTitle:@"キャンセル"
         style:UIAlertActionStyleCancel handler:nil]];
     __weak typeof(self) weakSelf = self;
-    [alert addAction:[UIAlertAction actionWithTitle:@"修復する"
+    [alert addAction:[UIAlertAction actionWithTitle:@"リセットする"
         style:UIAlertActionStyleDestructive handler:^(UIAlertAction *action) {
-        [weakSelf performRepair];
+        [weakSelf performReset];
     }]];
     [self presentViewController:alert animated:YES completion:nil];
 }
 
-- (void)performRepair
+- (void)performReset
 {
     _busy = YES;
     // Loop daemon must not kill PhotosPosterProvider while
-    // PosterBoard rebuilds its data.
+    // PosterBoard regenerates its data.
     _settings[COSettingsKeyLoopEnabled] = @NO;
     COSaveSettings(_settings, NOTIFY_RELOAD_HUD);
     SetHUDEnabled(NO);
     [_tableView reloadData];
     __weak typeof(self) weakSelf = self;
-    [LWPoster repairAllConfigurationsWithCompletion:^(BOOL success, NSString *message) {
+    [LWPoster resetWallpaperDataWithCompletion:^(BOOL success, NSString *message) {
         __strong typeof(weakSelf) self_ = weakSelf;
         if (self_ == nil) return;
         self_->_busy = NO;
@@ -376,8 +377,15 @@ static BOOL gShouldToggleHUDAfterLaunch = NO;
         self_->_settings[COSettingsKeyLastPatchReport] =
             [NSString stringWithFormat:@"[%@ %@]\n%@",
              [fmt stringFromDate:[NSDate date]],
-             success ? @"壁紙データ修復" : @"壁紙データ修復（一部失敗）",
+             success ? @"壁紙データリセット" : @"壁紙データリセット失敗",
              message ?: @""];
+        if (!success) {
+            // Nothing was deleted (archive-first); do not respring.
+            COSaveSettings(self_->_settings, NULL);
+            [self_ rescan];
+            [self_ showAlertWithTitle:@"リセット失敗" message:message];
+            return;
+        }
         // Start the resident only as the privileged respring
         // helper; loop stays OFF so it will not kill the provider.
         if (!IsHUDEnabled()) SetHUDEnabled(YES);
@@ -575,7 +583,7 @@ static BOOL gShouldToggleHUDAfterLaunch = NO;
             return rows;
         }
         case 2: return 3; // 動画
-        case 3: return 3; // 適用/復元/修復
+        case 3: return 3; // 適用/復元/リセット
         case 4: return 1; // 前回適用レポート
         default: return 1; // バージョン
     }
@@ -595,10 +603,10 @@ static BOOL gShouldToggleHUDAfterLaunch = NO;
         return @"一番上が最新（更新日時が最も新しい）で、現在の壁紙の可能性が高いものです。古いものは過去の壁紙の残りです。サムネイルは静止画（適用後は動画の1フレーム目）です。チェックマークが選択中です。";
     }
     if (section == 3) {
-        return @"制限: 動画は先頭5秒のみ・通常速度で再生されます。ループの継ぎ目でフレームが跳んだり一瞬元の壁紙が映ったりする場合があります（A方式の仕組み上の限界で、完全には消せない可能性があります）。適用後は時計・ウィジェットの編集ができなくなる場合があります。壁紙を新規作成するときはループをOFFにしてください。ホーム画面は静止画のみで、音声は出ません。\n設定アプリでLive Photo壁紙の一覧が読み込めない場合は「壁紙データを修復」を実行してください（全壁紙が適用前の状態に戻ります）。";
+        return @"制限: 動画は先頭5秒のみ・通常速度で再生されます。ループの継ぎ目でフレームが跳んだり一瞬元の壁紙が映ったりする場合があります（A方式の仕組み上の限界で、完全には消せない可能性があります）。適用後は時計・ウィジェットの編集ができなくなる場合があります。壁紙を新規作成するときはループをOFFにしてください。ホーム画面は静止画のみで、音声は出ません。\n設定アプリでLive Photo壁紙の一覧が読み込めない場合は「壁紙データをリセット」を実行してください（既存のLive Photo壁紙データを退避して削除し、設定アプリで作り直します）。適用は動画の差し替えと、フレームが取れた場合のみ静止画の差し替えを行い、付属ファイルには触れません。";
     }
     if (section == 4) {
-        return @"前回適用時のレポートです。静止画の置換サイズ、スナップショット削除件数、Contents.jsonの書き換え有無が残ります。元の壁紙が一瞬映る場合は、この内容をそのまま教えてください。";
+        return @"前回適用・リセット時のレポートです。動画/静止画の置換サイズと内容hash、リセット時の退避先が残ります。問題が起きた場合は、この内容をそのまま教えてください。";
     }
     return nil;
 }
@@ -745,7 +753,7 @@ static BOOL gShouldToggleHUDAfterLaunch = NO;
                 cell.textLabel.text = @"バックアップから元に戻す";
                 cell.textLabel.textColor = self.view.tintColor;
             } else {
-                cell.textLabel.text = _busy ? @"修復中…" : @"壁紙データを修復";
+                cell.textLabel.text = _busy ? @"リセット中…" : @"壁紙データをリセット";
                 cell.textLabel.textColor = [UIColor systemOrangeColor];
             }
             break;
@@ -798,7 +806,7 @@ static BOOL gShouldToggleHUDAfterLaunch = NO;
     } else if (indexPath.section == 3 && indexPath.row == 1) {
         [self confirmRestore];
     } else if (indexPath.section == 3 && indexPath.row == 2) {
-        [self confirmRepair];
+        [self confirmReset];
     }
 }
 

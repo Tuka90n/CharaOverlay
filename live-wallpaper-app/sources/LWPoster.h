@@ -39,15 +39,12 @@ NS_ASSUME_NONNULL_BEGIN
 
 /// Backs up the configuration's current media, then replaces the
 /// settling video with the first 5 seconds of videoURL exported
-/// without any time scaling (normal speed preserved), regenerates
-/// the still images from the first frame (verified by size after
-/// writing), and recursively removes snapshot/preview/thumbnail/
-/// segmentation-proxy assets in the configuration so they cannot
-/// flash the original wallpaper on a provider restart.
-/// Contents.json is minimally rewritten when it parses and its
-/// layers are recognizable (background still below settling
-/// video, parallax/depth off); otherwise it is preserved. Either
-/// way the message reports what happened, with file sizes.
+/// without any time scaling (normal speed preserved). Still images
+/// are regenerated ONLY when a frame could be extracted from the
+/// video; otherwise the original stills are kept untouched.
+/// Contents.json is never rewritten and no snapshot/preview assets
+/// are deleted (v1.0.6 reverted to the v1.0.0 simple apply after
+/// those countermeasures corrupted wallpaper data on device).
 /// Completion is called on the main queue. On success backupPath is
 /// the backup directory that restoreBackupAtPath: can consume.
 + (void)patchConfiguration:(LWConfiguration *)configuration
@@ -58,14 +55,14 @@ NS_ASSUME_NONNULL_BEGIN
 + (void)restoreBackupAtPath:(NSString *)backupPath
                  completion:(void (^)(BOOL success, NSString *message))completion;
 
-/// Repairs PosterBoard wallpaper data after replacements left the
-/// Settings Live Photo list unable to load: restores the EARLIEST
-/// backup (pre-first-patch original) for every configuration that
-/// has one, then deletes snapshot/preview/thumbnail assets in every
-/// scanned configuration so PosterBoard regenerates them. Caller
-/// kills PosterBoard + resprings afterwards. Completion on main
-/// queue with a per-configuration log.
-+ (void)repairAllConfigurationsWithCompletion:(void (^)(BOOL success, NSString *message))completion;
+/// Resets Live Photo wallpaper data: archives every
+/// PhotosPosterProvider configurations directory into the app
+/// folder (reset-archive/<timestamp>/), then deletes the
+/// configurations directories so PosterBoard/Settings regenerate
+/// them from scratch. Aborts before deleting if archiving fails.
+/// Caller turns the loop OFF first, then kills PosterBoard +
+/// resprings afterwards. Completion on main queue with a log.
++ (void)resetWallpaperDataWithCompletion:(void (^)(BOOL success, NSString *message))completion;
 
 /// Sends signal to every process whose name matches exactly.
 /// Returns a diagnostic string (pids found / kill results).
