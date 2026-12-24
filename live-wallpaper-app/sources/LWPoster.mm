@@ -6,6 +6,7 @@
 //
 
 #import <AVFoundation/AVFoundation.h>
+#import <CoreVideo/CoreVideo.h>
 #import <ImageIO/ImageIO.h>
 #import <UniformTypeIdentifiers/UniformTypeIdentifiers.h>
 #import <UIKit/UIKit.h>
@@ -299,6 +300,77 @@ static NSString * const LWContentsJSONName = @"Contents.json";
     return NULL;
 }
 
+/// Fallback when AVAssetImageGenerator refuses every timestamp:
+/// play the asset briefly through AVPlayerItemVideoOutput and grab
+/// a pixel buffer. Runs synchronously on the caller's (background)
+/// queue with a bounded wait. Returns NULL on failure.
++ (CGImageRef)captureFrameViaPlayerFromAsset:(AVAsset *)asset
+                                      label:(NSString *)label
+                                        log:(NSMutableString *)log
+{
+    AVPlayerItem *item = [AVPlayerItem playerItemWithAsset:asset];
+    NSDictionary *attrs = @{(NSString *)kCVPixelBufferPixelFormatTypeKey:
+                            @(kCVPixelFormatType_32BGRA)};
+    AVPlayerItemVideoOutput *output =
+        [[AVPlayerItemVideoOutput alloc] initWithPixelBufferAttributes:attrs];
+    [item addOutput:output];
+    AVPlayer *player = [AVPlayer playerWithPlayerItem:item];
+    player.muted = YES;
+    [player seekToTime:CMTimeMakeWithSeconds(0.1, 600)
+       toleranceBefore:kCMTimePositiveInfinity
+        toleranceAfter:kCMTimePositiveInfinity];
+    [player play];
+    CGImageRef result = NULL;
+    NSDate *deadline = [NSDate dateWithTimeIntervalSinceNow:3.0];
+    while ([deadline timeIntervalSinceNow] > 0 && result == NULL) {
+        CMTime now = [output itemTimeForHostTime:CACurrentMediaTime()];
+        if ([output hasNewPixelBufferForItemTime:now]) {
+            CVPixelBufferRef pb = [output copyPixelBufferForItemTime:now
+                                                     itemTimeForDisplay:NULL];
+            if (pb != NULL) {
+                CVPixelBufferLockBaseAddress(pb, kCVPixelBufferLock_ReadOnly);
+                size_t w = CVPixelBufferGetWidth(pb);
+                size_t h = CVPixelBufferGetHeight(pb);
+                size_t bpr = CVPixelBufferGetBytesPerRow(pb);
+                void *baseAddr = CVPixelBufferGetBaseAddress(pb);
+                CGColorSpaceRef cs = CGColorSpaceCreateDeviceRGB();
+                CGContextRef ctx = CGBitmapContextCreate(
+                    baseAddr, w, h, 8, bpr, cs,
+                    kCGImageAlphaPremultipliedFirst | kCGBitmapByteOrder32Little);
+                if (ctx != NULL) {
+                    result = CGBitmapContextCreateImage(ctx);
+                    CGContextRelease(ctx);
+                }
+                CGColorSpaceRelease(cs);
+                CVPixelBufferUnlockBaseAddress(pb, kCVPixelBufferLock_ReadOnly);
+                CVPixelBufferRelease(pb);
+            }
+        }
+        if (result == NULL) [NSThread sleepForTimeInterval:0.05];
+    }
+    [player pause];
+    if (result != NULL) {
+        [log appendFormat:@"静止画フレーム取得: %@ AVPlayer経由で成功\n", label];
+    } else {
+        [log appendFormat:@"静止画フレーム取得失敗: %@ AVPlayer経由でも取得できませんでした\n", label];
+    }
+    return result;
+}
+
+/// Solid near-black (#010001, matching the wallpaper background)
+/// still at the given size. Last resort so the ORIGINAL still is
+/// never left in place to flash at the loop seam.
++ (CGImageRef)solidNearBlackImageWithSize:(CGSize)size
+{
+    UIGraphicsBeginImageContextWithOptions(size, YES, 1.0);
+    CGContextRef ctx = UIGraphicsGetCurrentContext();
+    CGContextSetRGBFillColor(ctx, 1.0/255.0, 0, 1.0/255.0, 1.0);
+    CGContextFillRect(ctx, CGRectMake(0, 0, size.width, size.height));
+    UIImage *img = UIGraphicsGetImageFromCurrentImageContext();
+    UIGraphicsEndImageContext();
+    return img.CGImage ? CGImageRetain(img.CGImage) : NULL;
+}
+
 #pragma mark - Patch helpers (v1.0.1: still-flash countermeasures)
 
 + (unsigned long long)fileSizeAtPath:(NSString *)path
@@ -571,15 +643,32 @@ static NSString * const LWContentsJSONName = @"Contents.json";
             CGImageRef frame = [self extractFrameFromAsset:asset
                                                       label:@"元動画"
                                                    duration:clip log:log];
+            AVURLAsset *exportedAsset = [AVURLAsset
+                URLAssetWithURL:[NSURL fileURLWithPath:tmpVideo] options:nil];
             if (frame == NULL) {
-                // The exported MOV is a fresh, simple file; frame
-                // extraction often succeeds there when the source
-                // (e.g. a screen recording) refuses.
-                AVURLAsset *exportedAsset = [AVURLAsset
-                    URLAssetWithURL:[NSURL fileURLWithPath:tmpVideo] options:nil];
                 frame = [self extractFrameFromAsset:exportedAsset
                                               label:@"書き出し動画"
                                            duration:clip log:log];
+            }
+            if (frame == NULL) {
+                frame = [self captureFrameViaPlayerFromAsset:asset
+                                                       label:@"元動画" log:log];
+            }
+            if (frame == NULL) {
+                frame = [self captureFrameViaPlayerFromAsset:exportedAsset
+                                                       label:@"書き出し動画" log:log];
+            }
+            BOOL solidFallback = NO;
+            if (frame == NULL) {
+                // Never leave the original still in place: a solid
+                // near-black still cannot flash the old wallpaper.
+                CGSize pSize0 = [self pixelSizeOfImageAtPath:portrait
+                                                    fallback:CGSizeMake(1170, 2532)];
+                frame = [self solidNearBlackImageWithSize:pSize0];
+                solidFallback = frame != NULL;
+                if (solidFallback) {
+                    [log appendString:@"静止画: フレーム取得に全て失敗したため、単色（ほぼ黒 #010001）の静止画で置換します。元の壁紙が一瞬映ることはありませんが、ホーム画面の静止画は黒になります\n"];
+                }
             }
             if (frame != NULL) {
                 CGSize pSize = [self pixelSizeOfImageAtPath:portrait
@@ -616,7 +705,7 @@ static NSString * const LWContentsJSONName = @"Contents.json";
                      [NSString stringWithFormat:@"（生成失敗: %@）", err.localizedDescription ?: @"サイズ0"]];
                 CGImageRelease(frame);
             } else {
-                [log appendString:@"静止画フレーム取得に全て失敗（元の静止画が残ります。一瞬元の壁紙が映る原因になります）\n"];
+                [log appendString:@"静止画の置換に全て失敗（元の静止画が残ります。一瞬元の壁紙が映る原因になります）\n"];
             }
 
             // Remove snapshot/preview/thumbnail assets anywhere in
