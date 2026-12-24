@@ -65,6 +65,8 @@ NS_ASSUME_NONNULL_BEGIN
 /// Kills PosterBoard and resprings SpringBoard (SIGTERM). Tries
 /// directly and also posts a Darwin notification so the root HUD
 /// daemon can do it with privileges. Returns diagnostics.
++ (NSString *)killPosterBoard;
++ (NSString *)respringSpringBoard;
 + (NSString *)killPosterBoardAndRespring;
 
 @end

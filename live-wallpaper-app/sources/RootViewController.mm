@@ -105,26 +105,62 @@ static BOOL gShouldToggleHUDAfterLaunch = NO;
 
 #pragma mark - Actions
 
+- (void)restartDaemonExplicitly
+{
+    // SetHUDEnabled(YES) posts the dismissal notification first;
+    // spawning immediately can make the NEW daemon receive it and
+    // terminate itself. Stop, wait for fade-out, then start, and
+    // verify via heartbeat; retry once if it did not come up.
+    SetHUDEnabled(NO);
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.9 * NSEC_PER_SEC)),
+                   dispatch_get_main_queue(), ^{
+        SetHUDEnabled(YES);
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(1.6 * NSEC_PER_SEC)),
+                       dispatch_get_main_queue(), ^{
+            NSDictionary *s = COLoadSettings();
+            NSTimeInterval hb = [s[COSettingsKeyDaemonHeartbeatAt] doubleValue];
+            BOOL fresh = hb > 0 && ([[NSDate date] timeIntervalSince1970] - hb) < 3.0;
+            if (!fresh) {
+                SetHUDEnabled(YES);
+            }
+            dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(1.2 * NSEC_PER_SEC)),
+                           dispatch_get_main_queue(), ^{
+                [self reloadMainButtonState];
+            });
+        });
+    });
+}
+
 - (void)toggleDaemon
 {
-    SetHUDEnabled(!IsHUDEnabled());
-    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.8 * NSEC_PER_SEC)),
-                   dispatch_get_main_queue(), ^{
-        [self reloadMainButtonState];
-    });
+    if (IsHUDEnabled()) {
+        SetHUDEnabled(NO);
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.8 * NSEC_PER_SEC)),
+                       dispatch_get_main_queue(), ^{
+            [self reloadMainButtonState];
+        });
+    } else {
+        [self restartDaemonExplicitly];
+    }
 }
 
 - (void)loopSwitchChanged:(UISwitch *)sender
 {
     _settings[COSettingsKeyLoopEnabled] = @(sender.isOn);
     COSaveSettings(_settings, NOTIFY_RELOAD_HUD);
-    if (sender.isOn && !IsHUDEnabled()) {
-        SetHUDEnabled(YES);
+    if (sender.isOn) {
+        // Always restart explicitly: IsHUDEnabled() can lie when
+        // the pid file is stale / pid was reused after a respring,
+        // which previously made ON do nothing.
+        [self restartDaemonExplicitly];
+    } else {
+        // OFF stops the resident process itself, not just the timer.
+        SetHUDEnabled(NO);
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.8 * NSEC_PER_SEC)),
+                       dispatch_get_main_queue(), ^{
+            [self reloadMainButtonState];
+        });
     }
-    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.8 * NSEC_PER_SEC)),
-                   dispatch_get_main_queue(), ^{
-        [self reloadMainButtonState];
-    });
 }
 
 - (void)loopIntervalChanged:(UISlider *)sender
@@ -248,22 +284,24 @@ static BOOL gShouldToggleHUDAfterLaunch = NO;
             [self_ showAlertWithTitle:@"適用失敗" message:message];
             return;
         }
+        // Auto-respring: previously the kill result was discarded
+        // and "後で" left the old wallpaper on screen, looking
+        // like the patch did nothing. Log PosterBoard kill first.
+        if (!IsHUDEnabled()) SetHUDEnabled(YES);
+        NSString *killDiag = [LWPoster killPosterBoard];
+        self_->_settings[COSettingsKeyLastPatchReport] =
+            [self_->_settings[COSettingsKeyLastPatchReport]
+             stringByAppendingFormat:@"\nPosterBoard再起動: %@\nリスプリング実行", killDiag];
+        COSaveSettings(self_->_settings, NULL);
         UIAlertController *alert = [UIAlertController
             alertControllerWithTitle:@"適用しました"
-            message:[message stringByAppendingString:
-                @"\n\n反映のためリスプリングします。よろしいですか？"]
+            message:@"反映のため、まもなくリスプリングします。"
             preferredStyle:UIAlertControllerStyleAlert];
-        [alert addAction:[UIAlertAction actionWithTitle:@"後で"
-            style:UIAlertActionStyleCancel handler:nil]];
-        [alert addAction:[UIAlertAction actionWithTitle:@"リスプリング"
-            style:UIAlertActionStyleDestructive handler:^(UIAlertAction *action) {
-            if (!IsHUDEnabled()) SetHUDEnabled(YES);
-            dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.8 * NSEC_PER_SEC)),
-                           dispatch_get_main_queue(), ^{
-                [LWPoster killPosterBoardAndRespring];
-            });
-        }]];
         [self_ presentViewController:alert animated:YES completion:nil];
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(1.2 * NSEC_PER_SEC)),
+                       dispatch_get_main_queue(), ^{
+            [LWPoster respringSpringBoard];
+        });
     }];
 }
 
@@ -472,7 +510,7 @@ static BOOL gShouldToggleHUDAfterLaunch = NO;
 - (NSInteger)tableView:(UITableView *)tableView numberOfRowsInSection:(NSInteger)section
 {
     switch (section) {
-        case 0: return 4; // 状態 + ループ間隔
+        case 0: return 5; // 状態 + ループ + 詳細ステータス
         case 1: {
             // スキャン診断 + 最新 + (古い壁紙の折りたたみ)
             NSInteger rows = 1 + (_configurations.count > 0 ? 1 : 0);
@@ -550,7 +588,7 @@ static BOOL gShouldToggleHUDAfterLaunch = NO;
              forControlEvents:UIControlEventValueChanged];
                 cell.accessoryView = sw;
                 cell.selectionStyle = UITableViewCellSelectionStyleNone;
-            } else {
+            } else if (indexPath.row == 3) {
                 NSTimeInterval interval = COEffectiveLoopInterval(_settings);
                 cell.textLabel.text =
                     [NSString stringWithFormat:@"ループ間隔 %.1f秒", interval];
@@ -567,6 +605,23 @@ static BOOL gShouldToggleHUDAfterLaunch = NO;
                                   UIControlEventTouchUpOutside |
                                   UIControlEventTouchCancel];
                 cell.accessoryView = slider;
+                cell.selectionStyle = UITableViewCellSelectionStyleNone;
+            } else {
+                NSTimeInterval hb = [_settings[COSettingsKeyDaemonHeartbeatAt] doubleValue];
+                NSTimeInterval lk = [_settings[COSettingsKeyLastKillAt] doubleValue];
+                NSDateFormatter *fmt = [[NSDateFormatter alloc] init];
+                fmt.dateFormat = @"HH:mm:ss";
+                NSString *hbText = hb > 0 ? [fmt stringFromDate:[NSDate dateWithTimeIntervalSince1970:hb]] : @"なし";
+                NSString *lkText = lk > 0 ? [fmt stringFromDate:[NSDate dateWithTimeIntervalSince1970:lk]] : @"なし";
+                BOOL fresh = hb > 0 && ([[NSDate date] timeIntervalSince1970] - hb) < 12.0;
+                cell.textLabel.text = [NSString stringWithFormat:
+                    @"常駐:%@ pid:%@ ループ:%@\n最終生存確認:%@ 最終再起動(kill):%@",
+                    fresh ? @"動作中" : @"未確認",
+                    _settings[COSettingsKeyDaemonPid] ?: @"-",
+                    [_settings[COSettingsKeyLoopEnabled] boolValue] ? @"ON" : @"OFF",
+                    hbText, lkText];
+                cell.textLabel.numberOfLines = 0;
+                cell.textLabel.font = [UIFont systemFontOfSize:12];
                 cell.selectionStyle = UITableViewCellSelectionStyleNone;
             }
             break;

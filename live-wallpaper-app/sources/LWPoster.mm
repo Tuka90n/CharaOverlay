@@ -380,6 +380,22 @@ static NSString * const LWContentsJSONName = @"Contents.json";
     return [attrs[NSFileSize] unsignedLongLongValue];
 }
 
+/// FNV-1a 64-bit content hash (short hex). Size alone cannot prove
+/// replacement: re-applying the same export / same solid still
+/// yields identical sizes (seen on device: 21187 -> 21187).
++ (NSString *)contentHashAtPath:(NSString *)path
+{
+    NSData *data = [NSData dataWithContentsOfFile:path];
+    if (data == nil) return @"(読込不可)";
+    const unsigned char *bytes = (const unsigned char *)data.bytes;
+    unsigned long long hash = 1469598103934665603ULL;
+    for (NSUInteger i = 0; i < data.length; i++) {
+        hash ^= bytes[i];
+        hash *= 1099511628211ULL;
+    }
+    return [NSString stringWithFormat:@"%08llx", hash & 0xffffffffULL];
+}
+
 /// .../configurations/<UUID> for a configuration, derived from the
 /// layerStack path (.../<UUID>/versions/<n>/contents/<id>/output.layerStack).
 /// Falls back to the contents directory if the shape is unexpected.
@@ -607,7 +623,10 @@ static NSString * const LWContentsJSONName = @"Contents.json";
                 return;
             }
             NSMutableString *log = [NSMutableString stringWithFormat:
-                @"%.2f秒を通常速度で書き出し（%@）\n", clip,
+                @"適用先: %@（更新 %@）\n%.2f秒を通常速度で書き出し（%@）\n",
+                config.configurationID.length > 8 ?
+                    [config.configurationID substringToIndex:8] : config.configurationID,
+                config.modificationDate ?: @"不明", clip,
                 [preset containsString:@"HEVC"] ? @"HEVC" : @"H.264系"];
             if (duration < 5.0) {
                 [log appendString:@"注意: 5秒未満の動画です。再生後に静止画表示になる場合があります\n"];
@@ -622,6 +641,9 @@ static NSString * const LWContentsJSONName = @"Contents.json";
             unsigned long long videoBefore = [self fileSizeAtPath:destVideo];
             unsigned long long portraitBefore = [self fileSizeAtPath:portrait];
             unsigned long long landscapeBefore = [self fileSizeAtPath:landscape];
+            NSString *videoHashBefore = [self contentHashAtPath:destVideo];
+            NSString *portraitHashBefore = [self contentHashAtPath:portrait];
+            NSString *landscapeHashBefore = [self contentHashAtPath:landscape];
             if (![self copyFileAtPath:tmpVideo toPath:destVideo error:&err]) {
                 dispatch_async(dispatch_get_main_queue(), ^{
                     completion(NO, [NSString stringWithFormat:@"動画の置換失敗: %@",
@@ -631,8 +653,11 @@ static NSString * const LWContentsJSONName = @"Contents.json";
             }
             unsigned long long videoAfter = [self fileSizeAtPath:destVideo];
             unsigned long long exportedSize = [self fileSizeAtPath:tmpVideo];
-            [log appendFormat:@"動画: %llu → %llu bytes（書き出し %llu bytes）\n",
-             videoBefore, videoAfter, exportedSize];
+            [log appendFormat:@"動画: %llu → %llu bytes（書き出し %llu bytes）hash %@ → %@%@\n",
+             videoBefore, videoAfter, exportedSize, videoHashBefore,
+             [self contentHashAtPath:destVideo],
+             [videoHashBefore isEqualToString:[self contentHashAtPath:destVideo]] ?
+                 @"（同一内容: 前回と同じ動画の可能性）" : @"（内容変更確認）"];
             if (videoAfter == 0 || videoAfter != exportedSize) {
                 [log appendString:@"警告: 置換後の動画サイズが書き出しと一致しません\n"];
             }
@@ -685,8 +710,11 @@ static NSString * const LWContentsJSONName = @"Contents.json";
                     if (!pOK) err = [NSError errorWithDomain:@"LWPoster" code:1
                         userInfo:@{NSLocalizedDescriptionKey: @"置換後の静止画を画像として読めません"}];
                 }
-                [log appendFormat:@"縦静止画: %llu → %llu bytes%@\n",
-                 portraitBefore, portraitAfter,
+                [log appendFormat:@"縦静止画: %llu → %llu bytes hash %@ → %@%@%@\n",
+                 portraitBefore, portraitAfter, portraitHashBefore,
+                 [self contentHashAtPath:portrait],
+                 [portraitHashBefore isEqualToString:[self contentHashAtPath:portrait]] ?
+                     @"（同一内容）" : @"（内容変更確認）",
                  pOK && portraitAfter > 0 ? @"（置換確認）" :
                      [NSString stringWithFormat:@"（生成失敗: %@）", err.localizedDescription ?: @"サイズ0"]];
                 BOOL lOK = [self writeStillFromImage:frame toPath:landscape
@@ -699,8 +727,11 @@ static NSString * const LWContentsJSONName = @"Contents.json";
                     if (!lOK) err = [NSError errorWithDomain:@"LWPoster" code:2
                         userInfo:@{NSLocalizedDescriptionKey: @"置換後の静止画を画像として読めません"}];
                 }
-                [log appendFormat:@"横静止画: %llu → %llu bytes%@\n",
-                 landscapeBefore, landscapeAfter,
+                [log appendFormat:@"横静止画: %llu → %llu bytes hash %@ → %@%@%@\n",
+                 landscapeBefore, landscapeAfter, landscapeHashBefore,
+                 [self contentHashAtPath:landscape],
+                 [landscapeHashBefore isEqualToString:[self contentHashAtPath:landscape]] ?
+                     @"（同一内容）" : @"（内容変更確認）",
                  lOK && landscapeAfter > 0 ? @"（置換確認）" :
                      [NSString stringWithFormat:@"（生成失敗: %@）", err.localizedDescription ?: @"サイズ0"]];
                 CGImageRelease(frame);
@@ -751,14 +782,21 @@ static NSString * const LWContentsJSONName = @"Contents.json";
     return result;
 }
 
-+ (NSString *)killPosterBoardAndRespring
++ (NSString *)killPosterBoard
+{
+    return [self killProcessesNamed:@"PosterBoard" signal:SIGKILL];
+}
+
++ (NSString *)respringSpringBoard
 {
     notify_post(LW_NOTIFY_RESPRING); // root HUD daemon also tries
-    NSMutableString *diag = [NSMutableString string];
-    [diag appendString:[self killProcessesNamed:@"PosterBoard" signal:SIGKILL]];
-    [diag appendString:@"\n"];
-    [diag appendString:[self killProcessesNamed:@"SpringBoard" signal:SIGTERM]];
-    return diag;
+    return [self killProcessesNamed:@"SpringBoard" signal:SIGTERM];
+}
+
++ (NSString *)killPosterBoardAndRespring
+{
+    return [NSString stringWithFormat:@"%@\n%@",
+            [self killPosterBoard], [self respringSpringBoard]];
 }
 
 @end

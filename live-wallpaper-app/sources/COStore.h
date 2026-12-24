@@ -16,6 +16,9 @@ extern NSString * const COSettingsKeyLoopEnabled;
 extern NSString * const COSettingsKeyLoopInterval;
 extern NSString * const COSettingsKeyLastBackupPath;
 extern NSString * const COSettingsKeyLastPatchReport;
+extern NSString * const COSettingsKeyDaemonHeartbeatAt;
+extern NSString * const COSettingsKeyDaemonPid;
+extern NSString * const COSettingsKeyLastKillAt;
 
 /// Loop interval bounds (seconds). The settling clip is 5s; the
 /// default 5.3 leaves 0.3s for the provider restart. The slider

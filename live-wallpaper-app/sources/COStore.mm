@@ -15,6 +15,9 @@ NSString * const COSettingsKeyLoopEnabled = @"loopEnabled";
 NSString * const COSettingsKeyLoopInterval = @"loopInterval";
 NSString * const COSettingsKeyLastBackupPath = @"lastBackupPath";
 NSString * const COSettingsKeyLastPatchReport = @"lastPatchReport";
+NSString * const COSettingsKeyDaemonHeartbeatAt = @"daemonHeartbeatAt";
+NSString * const COSettingsKeyDaemonPid = @"daemonPid";
+NSString * const COSettingsKeyLastKillAt = @"lastKillAt";
 
 const NSTimeInterval COLoopIntervalMin = 4.6;
 const NSTimeInterval COLoopIntervalMax = 6.0;

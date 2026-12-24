@@ -21,6 +21,7 @@
 #import <notify.h>
 #import <signal.h>
 #import <time.h>
+#import <unistd.h>
 
 #import "HUDRootViewController.h"
 #import "COStore.h"
@@ -69,7 +70,16 @@ static NSTimeInterval LWMonotonicNow(void)
         [LWPoster killProcessesNamed:@"SpringBoard" signal:SIGTERM];
     });
 
+    [self writeHeartbeat];
     [self resetLoopTimer];
+}
+
+- (void)writeHeartbeat
+{
+    NSMutableDictionary *settings = COLoadSettings();
+    settings[COSettingsKeyDaemonHeartbeatAt] = @([[NSDate date] timeIntervalSince1970]);
+    settings[COSettingsKeyDaemonPid] = @(getpid());
+    COSaveSettings(settings, NULL);
 }
 
 - (void)resetLoopTimer
@@ -108,6 +118,7 @@ static NSTimeInterval LWMonotonicNow(void)
         [self stopLoopTimer];
         return;
     }
+    [self writeHeartbeat];
     NSTimeInterval interval = COEffectiveLoopInterval(settings);
     if ([UIScreen mainScreen].brightness <= 0.1) {
         // Screen off (or auto-lock dimming): skip this kill and
@@ -125,6 +136,11 @@ static NSTimeInterval LWMonotonicNow(void)
     }
     [LWPoster killProcessesNamed:@"PhotosPosterProvider" signal:SIGKILL];
     _lastKillAt = now;
+    NSMutableDictionary *status = COLoadSettings();
+    status[COSettingsKeyLastKillAt] = @([[NSDate date] timeIntervalSince1970]);
+    status[COSettingsKeyDaemonHeartbeatAt] = @([[NSDate date] timeIntervalSince1970]);
+    status[COSettingsKeyDaemonPid] = @(getpid());
+    COSaveSettings(status, NULL);
     [self scheduleNextTickAfter:interval];
 }
 
