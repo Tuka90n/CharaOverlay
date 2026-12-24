@@ -342,6 +342,66 @@ static BOOL gShouldToggleHUDAfterLaunch = NO;
     [self presentViewController:alert animated:YES completion:nil];
 }
 
+
+- (void)confirmRepair
+{
+    if (_busy) return;
+    UIAlertController *alert = [UIAlertController
+        alertControllerWithTitle:@"壁紙データを修復しますか？"
+        message:@"設定アプリでLive Photo壁紙の一覧が読み込めない場合の修復です。\n・ループ再生をOFFにします\n・全ての壁紙を、適用前の元の状態（最古のバックアップ）に復元します\n・スナップショット/プレビューを削除して再生成させます\n・PosterBoard再起動＋リスプリング（画面が一度暗転）します\n\n差し替えた動画壁紙は元に戻ります。"
+        preferredStyle:UIAlertControllerStyleAlert];
+    [alert addAction:[UIAlertAction actionWithTitle:@"キャンセル"
+        style:UIAlertActionStyleCancel handler:nil]];
+    __weak typeof(self) weakSelf = self;
+    [alert addAction:[UIAlertAction actionWithTitle:@"修復する"
+        style:UIAlertActionStyleDestructive handler:^(UIAlertAction *action) {
+        [weakSelf performRepair];
+    }]];
+    [self presentViewController:alert animated:YES completion:nil];
+}
+
+- (void)performRepair
+{
+    _busy = YES;
+    // Loop daemon must not kill PhotosPosterProvider while
+    // PosterBoard rebuilds its data.
+    _settings[COSettingsKeyLoopEnabled] = @NO;
+    COSaveSettings(_settings, NOTIFY_RELOAD_HUD);
+    SetHUDEnabled(NO);
+    [_tableView reloadData];
+    __weak typeof(self) weakSelf = self;
+    [LWPoster repairAllConfigurationsWithCompletion:^(BOOL success, NSString *message) {
+        __strong typeof(weakSelf) self_ = weakSelf;
+        if (self_ == nil) return;
+        self_->_busy = NO;
+        NSDateFormatter *fmt = [[NSDateFormatter alloc] init];
+        fmt.dateFormat = @"MM/dd HH:mm";
+        self_->_settings[COSettingsKeyLastPatchReport] =
+            [NSString stringWithFormat:@"[%@ %@]\n%@",
+             [fmt stringFromDate:[NSDate date]],
+             success ? @"壁紙データ修復" : @"壁紙データ修復（一部失敗）",
+             message ?: @""];
+        // Start the resident only as the privileged respring
+        // helper; loop stays OFF so it will not kill the provider.
+        if (!IsHUDEnabled()) SetHUDEnabled(YES);
+        NSString *killDiag = [LWPoster killPosterBoard];
+        self_->_settings[COSettingsKeyLastPatchReport] =
+            [self_->_settings[COSettingsKeyLastPatchReport]
+             stringByAppendingFormat:@"PosterBoard再起動: %@\nリスプリング実行", killDiag];
+        COSaveSettings(self_->_settings, NULL);
+        [self_ rescan];
+        UIAlertController *alert = [UIAlertController
+            alertControllerWithTitle:@"修復しました"
+            message:@"反映のため、まもなくリスプリングします。\n再起動後、設定アプリでLive Photo壁紙の一覧が読み込めるか確認してください。"
+            preferredStyle:UIAlertControllerStyleAlert];
+        [self_ presentViewController:alert animated:YES completion:nil];
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(1.2 * NSEC_PER_SEC)),
+                       dispatch_get_main_queue(), ^{
+            [LWPoster respringSpringBoard];
+        });
+    }];
+}
+
 #pragma mark - Pickers
 
 - (void)documentPicker:(UIDocumentPickerViewController *)controller
@@ -521,7 +581,7 @@ static BOOL gShouldToggleHUDAfterLaunch = NO;
             return rows;
         }
         case 2: return 3; // 動画
-        case 3: return 2; // 適用/復元
+        case 3: return 3; // 適用/復元/修復
         case 4: return 1; // 前回適用レポート
         default: return 1; // バージョン
     }
@@ -535,13 +595,13 @@ static BOOL gShouldToggleHUDAfterLaunch = NO;
 - (NSString *)tableView:(UITableView *)tableView titleForFooterInSection:(NSInteger)section
 {
     if (section == 0) {
-        return @"ループ間隔は初期値5.3秒（5秒再生＋再起動0.3秒）。約3秒で元の壁紙が一瞬映る場合は再生開始位置のずれが考えられるため、0.1秒ずつ変えて継ぎ目が目立たない値を探してください。約5秒で暗くなる場合は自動ロック前の減光の可能性があります。バッテリー節約のため画面を起こし続ける対策は入れていません。";
+        return @"「常駐」は、ロック画面で動画をループさせるために裏で動き続ける小さなプログラムです。ループ再生をONにすると自動で開始し、OFFにすると停止します。通常は手動で開始/停止する必要はありません。\nループ間隔は初期値5.3秒（5秒再生＋再起動0.3秒）。約3秒で元の壁紙が一瞬映る場合は再生開始位置のずれが考えられるため、0.1秒ずつ変えて継ぎ目が目立たない値を探してください。約5秒で暗くなる場合は自動ロック前の減光の可能性があります。バッテリー節約のため画面を起こし続ける対策は入れていません。";
     }
     if (section == 1) {
         return @"一番上が最新（更新日時が最も新しい）で、現在の壁紙の可能性が高いものです。古いものは過去の壁紙の残りです。サムネイルは静止画（適用後は動画の1フレーム目）です。チェックマークが選択中です。";
     }
     if (section == 3) {
-        return @"制限: 動画は先頭5秒のみ・通常速度で再生されます。ループの継ぎ目でフレームが跳んだり一瞬元の壁紙が映ったりする場合があります（A方式の仕組み上の限界で、完全には消せない可能性があります）。適用後は時計・ウィジェットの編集ができなくなる場合があります。壁紙を新規作成するときはループをOFFにしてください。ホーム画面は静止画のみで、音声は出ません。";
+        return @"制限: 動画は先頭5秒のみ・通常速度で再生されます。ループの継ぎ目でフレームが跳んだり一瞬元の壁紙が映ったりする場合があります（A方式の仕組み上の限界で、完全には消せない可能性があります）。適用後は時計・ウィジェットの編集ができなくなる場合があります。壁紙を新規作成するときはループをOFFにしてください。ホーム画面は静止画のみで、音声は出ません。\n設定アプリでLive Photo壁紙の一覧が読み込めない場合は「壁紙データを修復」を実行してください（全壁紙が適用前の状態に戻ります）。";
     }
     if (section == 4) {
         return @"前回適用時のレポートです。静止画の置換サイズ、スナップショット削除件数、Contents.jsonの書き換え有無が残ります。元の壁紙が一瞬映る場合は、この内容をそのまま教えてください。";
@@ -574,11 +634,11 @@ static BOOL gShouldToggleHUDAfterLaunch = NO;
     switch (indexPath.section) {
         case 0: {
             if (indexPath.row == 0) {
-                cell.textLabel.text = @"常駐デーモン";
+                cell.textLabel.text = @"常駐（ループ再生用）";
                 cell.detailTextLabel.text = IsHUDEnabled() ? @"動作中" : @"停止中";
                 cell.selectionStyle = UITableViewCellSelectionStyleNone;
             } else if (indexPath.row == 1) {
-                cell.textLabel.text = IsHUDEnabled() ? @"常駐を停止" : @"常駐を開始";
+                cell.textLabel.text = IsHUDEnabled() ? @"常駐を停止（ループも止まります）" : @"常駐を開始（ループ再生に必要）";
                 cell.textLabel.textColor = self.view.tintColor;
             } else if (indexPath.row == 2) {
                 cell.textLabel.text = @"ループ再生";
@@ -687,9 +747,12 @@ static BOOL gShouldToggleHUDAfterLaunch = NO;
             if (indexPath.row == 0) {
                 cell.textLabel.text = _busy ? @"適用中…" : @"選択中の壁紙に適用";
                 cell.textLabel.textColor = [UIColor systemRedColor];
-            } else {
+            } else if (indexPath.row == 1) {
                 cell.textLabel.text = @"バックアップから元に戻す";
                 cell.textLabel.textColor = self.view.tintColor;
+            } else {
+                cell.textLabel.text = _busy ? @"修復中…" : @"壁紙データを修復";
+                cell.textLabel.textColor = [UIColor systemOrangeColor];
             }
             break;
         }
@@ -740,6 +803,8 @@ static BOOL gShouldToggleHUDAfterLaunch = NO;
         [self confirmPatch];
     } else if (indexPath.section == 3 && indexPath.row == 1) {
         [self confirmRestore];
+    } else if (indexPath.section == 3 && indexPath.row == 2) {
+        [self confirmRepair];
     }
 }
 

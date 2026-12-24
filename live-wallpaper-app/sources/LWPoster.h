@@ -58,6 +58,15 @@ NS_ASSUME_NONNULL_BEGIN
 + (void)restoreBackupAtPath:(NSString *)backupPath
                  completion:(void (^)(BOOL success, NSString *message))completion;
 
+/// Repairs PosterBoard wallpaper data after replacements left the
+/// Settings Live Photo list unable to load: restores the EARLIEST
+/// backup (pre-first-patch original) for every configuration that
+/// has one, then deletes snapshot/preview/thumbnail assets in every
+/// scanned configuration so PosterBoard regenerates them. Caller
+/// kills PosterBoard + resprings afterwards. Completion on main
+/// queue with a per-configuration log.
++ (void)repairAllConfigurationsWithCompletion:(void (^)(BOOL success, NSString *message))completion;
+
 /// Sends signal to every process whose name matches exactly.
 /// Returns a diagnostic string (pids found / kill results).
 + (NSString *)killProcessesNamed:(NSString *)name signal:(int)signal;

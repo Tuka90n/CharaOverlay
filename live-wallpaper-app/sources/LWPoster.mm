@@ -34,6 +34,12 @@ static NSString * const LWContentsJSONName = @"Contents.json";
 @implementation LWConfiguration
 @end
 
+@interface LWPoster ()
++ (NSString *)backupsDirectory;
++ (BOOL)copyFileAtPath:(NSString *)src toPath:(NSString *)dst error:(NSError **)error;
++ (void)removeSnapshotAssetsForConfig:(LWConfiguration *)config log:(NSMutableString *)log;
+@end
+
 @implementation LWPoster
 
 #pragma mark - Container / scan
@@ -193,6 +199,97 @@ static NSString * const LWContentsJSONName = @"Contents.json";
             }
             if (ok) message = @"バックアップを復元しました";
         }
+        dispatch_async(dispatch_get_main_queue(), ^{ completion(ok, message); });
+    });
+}
+
+
+/// Synchronous single-backup restore used by repair. Returns log line.
++ (BOOL)restoreBackupSyncAtPath:(NSString *)backupPath log:(NSMutableString *)log
+{
+    NSDictionary *meta = [NSDictionary dictionaryWithContentsOfFile:
+        [backupPath stringByAppendingPathComponent:@"meta.plist"]];
+    NSString *layerStack = meta[@"layerStackPath"];
+    NSString *configID = meta[@"configurationID"];
+    NSString *shortID = [configID isKindOfClass:[NSString class]] && configID.length > 8 ?
+        [configID substringToIndex:8] : (configID ?: @"不明");
+    if (![layerStack isKindOfClass:[NSString class]] ||
+        ![[NSFileManager defaultManager] fileExistsAtPath:layerStack]) {
+        [log appendFormat:@"壁紙 %@: 復元先が見つからないためスキップ（%@）\n",
+         shortID, layerStack ?: @"(不明)"];
+        return NO;
+    }
+    for (NSString *file in @[LWSettlingVideoName, LWPortraitStillName,
+                             LWLandscapeStillName, LWContentsJSONName]) {
+        NSString *src = [backupPath stringByAppendingPathComponent:file];
+        if (![[NSFileManager defaultManager] fileExistsAtPath:src]) continue;
+        NSError *error = nil;
+        if (![self copyFileAtPath:src
+                           toPath:[layerStack stringByAppendingPathComponent:file]
+                            error:&error]) {
+            [log appendFormat:@"壁紙 %@: %@ の復元失敗: %@\n",
+             shortID, file, error.localizedDescription];
+            return NO;
+        }
+    }
+    [log appendFormat:@"壁紙 %@: バックアップ %@ から復元\n",
+     shortID, backupPath.lastPathComponent];
+    return YES;
+}
+
++ (void)repairAllConfigurationsWithCompletion:(void (^)(BOOL, NSString *))completion
+{
+    dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
+        NSMutableString *log = [NSMutableString string];
+        NSFileManager *fm = [NSFileManager defaultManager];
+        NSString *backupsDir = [self backupsDirectory];
+        NSArray<NSString *> *names =
+            [[fm contentsOfDirectoryAtPath:backupsDir error:nil]
+             sortedArrayUsingSelector:@selector(compare:)];
+        // Earliest backup per configuration = original before the
+        // first patch. Later backups may already contain replaced
+        // media, so they must not win during repair.
+        NSMutableDictionary<NSString *, NSString *> *earliest =
+            [NSMutableDictionary dictionary];
+        NSInteger backupCount = 0;
+        for (NSString *name in names) {
+            NSString *dir = [backupsDir stringByAppendingPathComponent:name];
+            NSDictionary *meta = [NSDictionary dictionaryWithContentsOfFile:
+                [dir stringByAppendingPathComponent:@"meta.plist"]];
+            NSString *layerStack = meta[@"layerStackPath"];
+            if (![layerStack isKindOfClass:[NSString class]]) continue;
+            backupCount++;
+            if (earliest[layerStack] == nil) earliest[layerStack] = dir;
+        }
+        [log appendFormat:@"バックアップ: %ld件（%lu壁紙分、最古のものを復元）\n",
+         (long)backupCount, (unsigned long)earliest.count];
+        BOOL ok = YES;
+        if (earliest.count == 0) {
+            [log appendString:@"復元できるバックアップがありません。スナップショット削除のみ行います\n"];
+        }
+        for (NSString *dir in earliest.allValues) {
+            if (![self restoreBackupSyncAtPath:dir log:log]) ok = NO;
+        }
+        // Delete snapshot/preview assets in every configuration so
+        // PosterBoard regenerates them from the restored media;
+        // stale snapshots are a suspect when the Settings Live
+        // Photo list fails to load.
+        NSString *diag = nil;
+        NSArray<LWConfiguration *> *configs =
+            [self scanConfigurationsWithDiagnostics:&diag];
+        [log appendFormat:@"壁紙構成: %lu件のスナップショットを掃除\n",
+         (unsigned long)configs.count];
+        for (LWConfiguration *config in configs) {
+            NSString *shortID = config.configurationID.length > 8 ?
+                [config.configurationID substringToIndex:8] : config.configurationID;
+            [log appendFormat:@"壁紙 %@: ", shortID];
+            [self removeSnapshotAssetsForConfig:config log:log];
+        }
+        if (configs.count == 0) {
+            ok = NO;
+            [log appendFormat:@"壁紙構成が見つかりません。診断: %@\n", diag ?: @""];
+        }
+        NSString *message = [log copy];
         dispatch_async(dispatch_get_main_queue(), ^{ completion(ok, message); });
     });
 }
