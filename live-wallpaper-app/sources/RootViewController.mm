@@ -293,11 +293,8 @@ static BOOL gShouldToggleHUDAfterLaunch = NO;
             [self_->_settings[COSettingsKeyLastPatchReport]
              stringByAppendingFormat:@"\nPosterBoard再起動: %@\nリスプリング実行", killDiag];
         COSaveSettings(self_->_settings, NULL);
-        UIAlertController *alert = [UIAlertController
-            alertControllerWithTitle:@"適用しました"
-            message:@"反映のため、まもなくリスプリングします。"
-            preferredStyle:UIAlertControllerStyleAlert];
-        [self_ presentViewController:alert animated:YES completion:nil];
+        // No respring popup (user request): respring silently.
+        // The delay lets the resident helper start first.
         dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(1.2 * NSEC_PER_SEC)),
                        dispatch_get_main_queue(), ^{
             [LWPoster respringSpringBoard];
@@ -390,11 +387,8 @@ static BOOL gShouldToggleHUDAfterLaunch = NO;
              stringByAppendingFormat:@"PosterBoard再起動: %@\nリスプリング実行", killDiag];
         COSaveSettings(self_->_settings, NULL);
         [self_ rescan];
-        UIAlertController *alert = [UIAlertController
-            alertControllerWithTitle:@"修復しました"
-            message:@"反映のため、まもなくリスプリングします。\n再起動後、設定アプリでLive Photo壁紙の一覧が読み込めるか確認してください。"
-            preferredStyle:UIAlertControllerStyleAlert];
-        [self_ presentViewController:alert animated:YES completion:nil];
+        // No respring popup (user request): respring silently.
+        // The delay lets the resident helper start first.
         dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(1.2 * NSEC_PER_SEC)),
                        dispatch_get_main_queue(), ^{
             [LWPoster respringSpringBoard];
