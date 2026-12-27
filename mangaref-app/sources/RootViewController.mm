@@ -8,6 +8,7 @@
 //
 
 #import <notify.h>
+#import <Photos/Photos.h>
 #import <PhotosUI/PhotosUI.h>
 #import <UniformTypeIdentifiers/UniformTypeIdentifiers.h>
 
@@ -212,27 +213,49 @@ typedef NS_ENUM(NSInteger, COSection) {
 - (void)pickFromPhotos
 {
     if (_importBusy || self.presentedViewController) return;
-    // Use the plain out-of-process picker configuration. The
-    // initWithPhotoLibrary: variant makes results Photos-backed and the
-    // follow-up PHAsset fetch is a photo-library read, which needs TCC
-    // authorization this app has never requested; on a fresh install
-    // (new bundle ID, authorization not determined) that path crashed
-    // deterministically on device in v1.0.0. The plain configuration
-    // needs no photo-library permission at all: the system picker hands
-    // back only the chosen item through its NSItemProvider.
-    @try {
-        PHPickerConfiguration *configuration = [[PHPickerConfiguration alloc] init];
-        configuration.selectionLimit = 1;
-        configuration.preferredAssetRepresentationMode = PHPickerConfigurationAssetRepresentationModeCurrent;
-        configuration.filter = [PHPickerFilter imagesFilter];
-        PHPickerViewController *picker = [[PHPickerViewController alloc] initWithConfiguration:configuration];
-        picker.delegate = self;
-        [self presentViewController:picker animated:YES completion:nil];
-    } @catch (NSException *exception) {
-        [self showAlertWithTitle:@"写真を開けませんでした"
-                         message:[NSString stringWithFormat:@"%@\n『ファイルから登録』もお試しください。",
-                                  exception.reason ?: @"不明なエラーです。"]];
-    }
+    // v1.0.3: read the chosen photo through PhotoKit, not NSItemProvider.
+    // Device diagnostic (v1.0.2) proved the app dies after
+    // loadFileRepresentationForTypeIdentifier: starts and before its
+    // completion handler runs, so that API (and loadObjectOfClass:, which
+    // uses the same item-provider machinery) is avoided entirely. The
+    // PhotoKit route below is the one the old CharaOverlay used on device.
+    // It needs photo-library authorization, so request it explicitly
+    // first; v1.0.0 never requested it before fetching the asset.
+    COImportLogReset(@"写真登録を始めた（写真の許可を確認）");
+    [PHPhotoLibrary requestAuthorizationForAccessLevel:PHAccessLevelReadWrite
+                                               handler:^(PHAuthorizationStatus status) {
+        dispatch_async(dispatch_get_main_queue(), ^{
+            COImportLogStage([NSString stringWithFormat:@"写真の許可を確認した（状態%ld）",
+                              (long)status]);
+            if (status != PHAuthorizationStatusAuthorized &&
+                status != PHAuthorizationStatusLimited) {
+                COImportLogStage(@"失敗：写真の許可がなかった");
+                [self showAlertWithTitle:@"写真へのアクセスが許可されていません"
+                                 message:@"資料画像を登録するには写真へのアクセス許可が必要です。\n"
+                                          "「設定」→「プライバシーとセキュリティ」→「写真」→「資料常駐」で許可するか、"
+                                          "『ファイルから資料画像を登録』をお使いください。"];
+                return;
+            }
+            @try {
+                PHPickerConfiguration *configuration =
+                    [[PHPickerConfiguration alloc] initWithPhotoLibrary:[PHPhotoLibrary sharedPhotoLibrary]];
+                configuration.selectionLimit = 1;
+                configuration.preferredAssetRepresentationMode = PHPickerConfigurationAssetRepresentationModeCurrent;
+                configuration.filter = [PHPickerFilter imagesFilter];
+                PHPickerViewController *picker = [[PHPickerViewController alloc] initWithConfiguration:configuration];
+                picker.delegate = self;
+                COImportLogStage(@"写真の画面を出す直前");
+                [self presentViewController:picker animated:YES completion:^{
+                    COImportLogStage(@"写真の画面を出した");
+                }];
+            } @catch (NSException *exception) {
+                COImportLogStage(@"失敗：写真の画面を出せなかった");
+                [self showAlertWithTitle:@"写真を開けませんでした"
+                                 message:[NSString stringWithFormat:@"%@\n『ファイルから登録』もお試しください。",
+                                          exception.reason ?: @"不明なエラーです。"]];
+            }
+        });
+    }];
 }
 
 - (BOOL)beginImageImport {
@@ -286,73 +309,86 @@ typedef NS_ENUM(NSInteger, COSection) {
     });
 }
 
-// The picker is not Photos-backed, so the chosen image arrives only
-// through the result's NSItemProvider; no photo-library access happens.
+// Read only the system-selected PhotoKit asset's original resource data.
+// Adapted from the old CharaOverlay route that worked on device.
+- (void)loadSelectedAsset:(NSString *)identifier suggestion:(NSString *)suggestion {
+    NSString *failure = @"写真を読み出せませんでした。『ファイル』に保存した画像からも登録できます。";
+    if (!identifier.length) {
+        COImportLogStage(@"失敗：選んだ写真の識別子がなかった");
+        [self prepareImageData:nil suggestedName:nil readError:failure];
+        return;
+    }
+    dispatch_async([self imageWorkQueue], ^{
+        @autoreleasepool {
+            COImportLogStage(@"写真の情報を取得する直前（PHAsset fetch）");
+            PHAsset *asset = nil;
+            @try {
+                asset = [PHAsset fetchAssetsWithLocalIdentifiers:@[identifier] options:nil].firstObject;
+            } @catch (NSException *exception) {
+                COImportLogStage(@"失敗：写真の情報を取得できなかった（PHAsset fetch）");
+                [self prepareImageData:nil suggestedName:nil readError:failure];
+                return;
+            }
+            PHAssetResource *resource = nil;
+            for (PHAssetResource *r in (asset ? [PHAssetResource assetResourcesForAsset:asset] : @[])) {
+                if (r.type == PHAssetResourceTypePhoto || r.type == PHAssetResourceTypeFullSizePhoto) { resource = r; break; }
+            }
+            if (!resource) {
+                COImportLogStage(@"失敗：写真の画像データが見つからなかった");
+                [self prepareImageData:nil suggestedName:nil readError:failure];
+                return;
+            }
+            COImportLogStage([NSString stringWithFormat:
+                @"画像データの読み出しを始めた（PhotoKit requestData、種類%@）",
+                resource.uniformTypeIdentifier ?: @"不明"]);
+            PHAssetResourceManager *manager = [PHAssetResourceManager defaultManager];
+            PHAssetResourceRequestOptions *options = [PHAssetResourceRequestOptions new];
+            options.networkAccessAllowed = NO;
+            NSMutableData *bytes = [NSMutableData data];
+            __block BOOL exceeded = NO;
+            __block BOOL loggedFirstChunk = NO;
+            __block PHAssetResourceDataRequestID request = PHInvalidAssetResourceDataRequestID;
+            PHAssetResourceDataRequestID assigned = [manager requestDataForAssetResource:resource options:options
+                dataReceivedHandler:^(NSData *chunk) {
+                    PHAssetResourceDataRequestID cancel = PHInvalidAssetResourceDataRequestID;
+                    BOOL first = NO;
+                    @synchronized (bytes) {
+                        if (exceeded) return;
+                        if (chunk.length > CO_IMPORT_MAX_BYTES - bytes.length) { exceeded = YES; cancel = request; }
+                        else { [bytes appendData:chunk]; if (!loggedFirstChunk) { loggedFirstChunk = YES; first = YES; } }
+                    }
+                    if (first) COImportLogStage(@"画像データを受け取り始めた（PhotoKit）");
+                    if (cancel != PHInvalidAssetResourceDataRequestID) [manager cancelDataRequest:cancel];
+                } completionHandler:^(NSError *error) {
+                    BOOL tooLarge;
+                    NSUInteger total;
+                    @synchronized (bytes) { tooLarge = exceeded; total = bytes.length; }
+                    COImportLogStage([NSString stringWithFormat:
+                        @"画像データの読み出しが終わった（PhotoKit、%luバイト%@）",
+                        (unsigned long)total, error ? @"、エラーあり" : @""]);
+                    NSString *why = tooLarge ? @"画像は24 MiB以下にしてください。" :
+                        (error ? failure : nil);
+                    [self prepareImageData:why ? nil : bytes suggestedName:suggestion readError:why];
+                }];
+            BOOL cancel;
+            @synchronized (bytes) { request = assigned; cancel = exceeded; }
+            if (cancel) [manager cancelDataRequest:assigned];
+        }
+    });
+}
+
 - (void)picker:(PHPickerViewController *)picker didFinishPicking:(NSArray<PHPickerResult *> *)results
 {
     PHPickerResult *result = results.firstObject;
-    COImportLogReset(result ? @"写真を選んだ" : @"キャンセル：写真を選ばなかった");
+    COImportLogStage(result ? @"写真を選んだ" : @"キャンセル：写真を選ばなかった");
+    NSString *identifier = result.assetIdentifier;
+    NSString *name = result.itemProvider.suggestedName.stringByDeletingPathExtension;
     [picker dismissViewControllerAnimated:YES completion:^{
         COImportLogStage(@"写真の画面を閉じた");
         if (!result || ![self beginImageImport]) return;
-        @try {
-            NSItemProvider *provider = result.itemProvider;
-            NSArray *registered = provider.registeredTypeIdentifiers;
-            NSString *uti = nil;
-            for (UTType *candidate in @[UTTypeGIF, UTTypePNG, UTTypeJPEG, UTTypeHEIC, UTTypeHEIF]) {
-                if ([registered containsObject:candidate.identifier]) { uti = candidate.identifier; break; }
-            }
-            if (!uti) {
-                for (NSString *candidate in registered) {
-                    if ([[UTType typeWithIdentifier:candidate] conformsToType:UTTypeImage]) { uti = candidate; break; }
-                }
-            }
-            COImportLogStage([NSString stringWithFormat:@"画像の種類を確認した（%@）", uti ?: @"不明"]);
-            NSString *name = provider.suggestedName.stringByDeletingPathExtension;
-            if (!uti) {
-                [self prepareImageData:nil suggestedName:nil
-                             readError:@"写真の形式に対応していません。『ファイル』に保存した画像からも登録できます。"];
-                return;
-            }
-            COImportLogStage(@"画像データの読み出しを始めた");
-            [provider loadFileRepresentationForTypeIdentifier:uti completionHandler:^(NSURL *url, NSError *error) {
-                @autoreleasepool {
-                    COImportLogStage(url ? @"画像ファイルを受け取った" : @"画像ファイルを受け取れなかったので別の方法を試す");
-                    // This provider URL expires when its callback returns. Consume it here, under the byte cap.
-                    NSString *why = nil;
-                    NSData *bytes = nil;
-                    @try {
-                        bytes = url ? COReadSelectedImageFile(url, &why) : nil;
-                    } @catch (NSException *exception) {
-                        why = exception.reason ?: @"画像ファイルを読み出せませんでした。";
-                    }
-                    if (url) COImportLogStage([NSString stringWithFormat:@"画像データを読み出した（%luバイト）",
-                                               (unsigned long)bytes.length]);
-                    if (url) { [self prepareImageData:bytes suggestedName:name readError:why]; return; }
-                    // Fall back to the data representation before giving up.
-                    [provider loadDataRepresentationForTypeIdentifier:uti
-                                                    completionHandler:^(NSData *data, NSError *dataError) {
-                        @autoreleasepool {
-                            COImportLogStage([NSString stringWithFormat:@"別の方法で画像データを受け取った（%luバイト）",
-                                              (unsigned long)data.length]);
-                            if (data.length > 24 * 1024 * 1024) {
-                                [self prepareImageData:nil suggestedName:nil
-                                             readError:@"画像は24 MiB以下にしてください。"];
-                            } else if (data.length > 0) {
-                                [self prepareImageData:data suggestedName:name readError:nil];
-                            } else {
-                                [self prepareImageData:nil suggestedName:nil
-                                             readError:@"写真を読み出せませんでした。『ファイル』に保存した画像からも登録できます。"];
-                            }
-                        }
-                    }];
-                }
-            }];
-        } @catch (NSException *exception) {
-            [self endImageImport];
-            [self showAlertWithTitle:@"登録しませんでした"
-                             message:exception.reason ?: @"写真を読み込めませんでした。"];
-        }
+        COImportLogStage(identifier.length ? @"選んだ写真の識別子を受け取った"
+                                           : @"選んだ写真の識別子がなかった");
+        [self loadSelectedAsset:identifier suggestion:name];
     }];
 }
 
@@ -377,6 +413,7 @@ typedef NS_ENUM(NSInteger, COSection) {
     NSURL *url = urls.firstObject;
     COImportLogReset(url ? @"ファイルを選んだ" : @"キャンセル：ファイルを選ばなかった");
     if (!url || ![self beginImageImport]) return;
+    COImportLogStage(@"画像データの読み出しを始めた（ファイル）");
     dispatch_async([self imageWorkQueue], ^{
         BOOL scoped = [url startAccessingSecurityScopedResource];
         NSFileCoordinator *coordinator = [[NSFileCoordinator alloc] initWithFilePresenter:nil];
@@ -389,6 +426,8 @@ typedef NS_ENUM(NSInteger, COSection) {
             why = localFailure;
         }];
         if (scoped) [url stopAccessingSecurityScopedResource];
+        COImportLogStage([NSString stringWithFormat:@"画像データを読み出した（ファイル、%luバイト）",
+                          (unsigned long)bytes.length]);
         [self prepareImageData:bytes suggestedName:url.lastPathComponent.stringByDeletingPathExtension
                      readError:why ?: coordError.localizedDescription];
     });
