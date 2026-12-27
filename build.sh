@@ -114,3 +114,11 @@ if [ -d live-wallpaper-app ]; then
   (cd live-wallpaper-app && VERSION= PACKAGES_DIR="$ROOT_PACKAGES" bash ./build.sh)
   ls -lh packages/
 fi
+
+# Build the separate MangaRef app into the same packages dir.
+if [ -d mangaref-app ]; then
+  echo "===== Building MangaRef ====="
+  ROOT_PACKAGES="$(pwd)/packages"
+  (cd mangaref-app && VERSION= PACKAGES_DIR="$ROOT_PACKAGES" bash ./build.sh)
+  ls -lh packages/
+fi
