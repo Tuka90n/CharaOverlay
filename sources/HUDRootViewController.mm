@@ -1,6 +1,6 @@
 //
 //  HUDRootViewController.mm
-//  CharaOverlay
+//  CharaOverlay2
 //
 //  Character overlay content for the HUD process. The resident-window
 //  mechanism (root HUD process, accessibility window hosting, HID touch
@@ -12,6 +12,7 @@
 #import <notify.h>
 #import <objc/runtime.h>
 #import <ImageIO/ImageIO.h>
+#import "COFramePolicy.h"
 
 #import "COStore.h"
 #import "HUDRootViewController.h"
@@ -39,7 +40,7 @@ static void LaunchServicesApplicationStateChanged
     BOOL isAppInstalled = NO;
     for (LSApplicationProxy *app in [[objc_getClass("LSApplicationWorkspace") defaultWorkspace] allApplications])
     {
-        if ([app.applicationIdentifier isEqualToString:@"app.charaoverlay.troll"])
+        if ([app.applicationIdentifier isEqualToString:@"app.charaoverlay2.troll"])
         {
             isAppInstalled = YES;
             break;
@@ -76,239 +77,258 @@ static void SpringBoardLockStatusChanged
     });
 }
 
-/// One resident character (static PNG or animated GIF).
+/// Immutable frame times and an ImageIO source. Decode operations run on the
+/// shared serial queue; there is deliberately no native-size decoded-frame array.
+@interface COFrameMedia : NSObject {
+@public
+    COFrameTimeline times;
+}
+- (instancetype)initWithPath:(NSString *)path animated:(BOOL)animated;
+- (UIImage *)frameAt:(NSUInteger)index;
+@end
+
+@implementation COFrameMedia {
+    CGImageSourceRef _source;
+    NSDictionary *_thumbnailOptions;
+}
+- (instancetype)initWithPath:(NSString *)path animated:(BOOL)animated
+{
+    self = [super init];
+    if (!self || path.length == 0) return nil;
+    NSDictionary *readOptions = @{(__bridge NSString *)kCGImageSourceShouldCache:@NO};
+    _source = CGImageSourceCreateWithURL((__bridge CFURLRef)[NSURL fileURLWithPath:path],
+                                         (__bridge CFDictionaryRef)readOptions);
+    if (!_source) return nil;
+    size_t count = MIN(CGImageSourceGetCount(_source), (size_t)(animated ? COFrameLimit : 1));
+    if (!count) return nil;
+    _thumbnailOptions = @{(__bridge NSString *)kCGImageSourceCreateThumbnailFromImageAlways:@YES,
+                          (__bridge NSString *)kCGImageSourceCreateThumbnailWithTransform:@YES,
+                          (__bridge NSString *)kCGImageSourceShouldCacheImmediately:@YES,
+                          (__bridge NSString *)kCGImageSourceThumbnailMaxPixelSize:@(animated ? 512 : 1024)};
+    for (size_t i=0;i<count;i++) {
+        @autoreleasepool {
+            double delay=.1;
+            if (animated) {
+                NSDictionary *props=CFBridgingRelease(CGImageSourceCopyPropertiesAtIndex(_source,i,NULL));
+                NSDictionary *gif=props[(__bridge NSString *)kCGImagePropertyGIFDictionary];
+                double d=[gif[(__bridge NSString *)kCGImagePropertyGIFUnclampedDelayTime] doubleValue];
+                if (!(d>0)) d=[gif[(__bridge NSString *)kCGImagePropertyGIFDelayTime] doubleValue];
+                if (d>0) delay=d;
+            }
+            COFrameAppend(&times,delay);
+        }
+    }
+    return self;
+}
+- (UIImage *)frameAt:(NSUInteger)index
+{
+    if (index>=times.count) return nil;
+    CGImageRef cg=CGImageSourceCreateThumbnailAtIndex(_source,index,
+                                    (__bridge CFDictionaryRef)_thumbnailOptions);
+    if (!cg) return nil;
+    UIImage *image=[UIImage imageWithCGImage:cg];
+    CGImageRelease(cg);
+    return image;
+}
+- (void)dealloc { if (_source) CFRelease(_source); }
+@end
+
+static NSOperationQueue *COFrameDecodeQueue(void)
+{
+    static NSOperationQueue *q;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        q=[NSOperationQueue new];
+        q.name=@"Character artwork decode";
+        q.qualityOfService=NSQualityOfServiceUtility;
+        q.maxConcurrentOperationCount=1;
+    });
+    return q;
+}
+
 @interface COCharacterView : UIView
 @property (nonatomic, copy) NSString *characterID;
 @property (nonatomic, strong) UIImageView *imageView;
-@property (nonatomic, assign) CGFloat imageAspect; // height / width
+@property (nonatomic, assign) CGFloat imageAspect;
 @property (nonatomic, strong) NSDate *loadedImageModified;
 @property (nonatomic, copy) NSString *loadedKind;
+@property (nonatomic, copy) NSString *loadedPath;
 - (void)loadImageAtPath:(NSString *)path kind:(NSString *)kind;
-- (void)setGIFSpeed:(double)speed loopWait:(double)loopWait waitFirstFrame:(BOOL)waitFirstFrame;
-
+- (void)setGIFSpeed:(double)speed loopWait:(double)loopWait waitFirstFrame:(BOOL)first fps:(NSInteger)fps;
 - (void)setAnimationRunning:(BOOL)running;
 - (void)stopAnimation;
 @end
 
 @implementation COCharacterView {
-    NSArray<UIImage *> *_frames;
-    NSArray<NSNumber *> *_frameDelays;
-    NSUInteger _frameIndex;
-    NSTimer *_frameTimer;
-    BOOL _animationRunning;
-    double _gifSpeed;
-    double _gifLoopWait;
-    BOOL _gifLoopWaitFirstFrame;
-    BOOL _waitingAtFirstFrame;
+    COFrameMedia *_media;
+    NSMutableIndexSet *_badFrames;
+    NSOperation *_job;
+    NSUInteger _generation, _frameIndex;
+    NSTimer *_timer;
+    id _powerObserver, _thermalObserver;
+    BOOL _animationRunning, _first;
+    NSInteger _fps;
+    double _speed, _wait, _start, _resumeTime, _nextDecode;
 }
-
 - (instancetype)initWithFrame:(CGRect)frame
 {
-    self = [super initWithFrame:frame];
+    self=[super initWithFrame:frame];
     if (self) {
-        _imageAspect = 1.0;
-        _gifSpeed = 1.0;
-        _gifLoopWait = 0;
-        _gifLoopWaitFirstFrame = NO;
-        _waitingAtFirstFrame = NO;
-        self.backgroundColor = [UIColor clearColor];
-        self.opaque = NO;
-        self.userInteractionEnabled = YES;
-        _imageView = [[UIImageView alloc] initWithFrame:self.bounds];
-        _imageView.contentMode = UIViewContentModeScaleAspectFit;
-        _imageView.backgroundColor = [UIColor clearColor];
-        _imageView.opaque = NO;
-        _imageView.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
+        _imageAspect=1; _speed=1; _fps=20;
+        self.backgroundColor=UIColor.clearColor;
+        self.opaque=NO; self.userInteractionEnabled=YES;
+        _imageView=[[UIImageView alloc] initWithFrame:self.bounds];
+        _imageView.contentMode=UIViewContentModeScaleAspectFit;
+        _imageView.backgroundColor=UIColor.clearColor; _imageView.opaque=NO;
+        _imageView.autoresizingMask=UIViewAutoresizingFlexibleWidth|UIViewAutoresizingFlexibleHeight;
         [self addSubview:_imageView];
+        __weak COCharacterView *weakSelf=self;
+        NSNotificationCenter *nc=NSNotificationCenter.defaultCenter;
+        void (^changed)(NSNotification *)=^(NSNotification *n){ [weakSelf timingChanged]; };
+        _powerObserver=[nc addObserverForName:NSProcessInfoPowerStateDidChangeNotification object:nil
+                                        queue:NSOperationQueue.mainQueue usingBlock:changed];
+        _thermalObserver=[nc addObserverForName:NSProcessInfoThermalStateDidChangeNotification object:nil
+                                          queue:NSOperationQueue.mainQueue usingBlock:changed];
     }
     return self;
 }
-
 - (void)dealloc
 {
-    [_frameTimer invalidate];
+    [_timer invalidate]; [_job cancel];
+    NSNotificationCenter *nc=NSNotificationCenter.defaultCenter;
+    if (_powerObserver) [nc removeObserver:_powerObserver];
+    if (_thermalObserver) [nc removeObserver:_thermalObserver];
 }
-
+- (void)clearPlayback
+{
+    [_timer invalidate]; _timer=nil;
+    ++_generation; [_job cancel]; _job=nil;
+    _media=nil; _badFrames=nil; _imageView.image=nil; _nextDecode=0;
+}
 - (void)loadImageAtPath:(NSString *)path kind:(NSString *)kind
 {
-    [self stopAnimation];
-    _waitingAtFirstFrame = NO;
-    _frames = nil;
-    _frameDelays = nil;
-    _frameIndex = 0;
-    _loadedKind = [kind copy];
-    if (path == nil) {
-        _imageView.image = nil;
-        return;
-    }
-    if ([kind isEqualToString:@"gif"]) {
-        [self loadGIFAtPath:path];
-    } else {
-        UIImage *image = COLoadImageAtPath(path, 1024);
-        _imageView.image = image;
-        if (image != nil && image.size.width > 0) {
-            _imageAspect = image.size.height / image.size.width;
-        }
-    }
+    [self clearPlayback];
+    _loadedPath=[path copy]; _loadedKind=[kind copy];
+    _frameIndex=0; _resumeTime=0;
+    // Start only after the caller supplies final visibility for this update.
+    _animationRunning=NO;
 }
-
-// Decode GIF frames via ImageIO, downscaled to <=512px on the long
-// edge and capped in count so the resident process stays small.
-// Frame delays are clamped to >= 0.05s (~20fps max) for battery.
-- (void)loadGIFAtPath:(NSString *)path
-{
-    NSURL *url = [NSURL fileURLWithPath:path];
-    CGImageSourceRef source = CGImageSourceCreateWithURL((__bridge CFURLRef)url, NULL);
-    if (source == NULL) {
-        _imageView.image = nil;
-        return;
-    }
-    size_t count = CGImageSourceGetCount(source);
-    const size_t maxFrames = 240;
-    if (count > maxFrames) {
-        count = maxFrames;
-    }
-    NSDictionary *options = @{
-        (NSString *)kCGImageSourceCreateThumbnailFromImageAlways: @YES,
-        (NSString *)kCGImageSourceThumbnailMaxPixelSize: @512,
-        (NSString *)kCGImageSourceCreateThumbnailWithTransform: @YES,
-    };
-    NSMutableArray<UIImage *> *frames = [NSMutableArray array];
-    NSMutableArray<NSNumber *> *delays = [NSMutableArray array];
-    for (size_t i = 0; i < count; i++) {
-        CGImageRef cgImage = CGImageSourceCreateThumbnailAtIndex(source, i, (__bridge CFDictionaryRef)options);
-        if (cgImage == NULL) {
-            continue;
-        }
-        UIImage *frame = [UIImage imageWithCGImage:cgImage];
-        CGImageRelease(cgImage);
-        if (frame == nil) {
-            continue;
-        }
-        NSTimeInterval delay = 0.1;
-        CFDictionaryRef properties = CGImageSourceCopyPropertiesAtIndex(source, i, NULL);
-        if (properties != NULL) {
-            NSDictionary *props = (__bridge NSDictionary *)properties;
-            NSDictionary *gif = props[(NSString *)kCGImagePropertyGIFDictionary];
-            NSNumber *unclamped = gif[(NSString *)kCGImagePropertyGIFUnclampedDelayTime];
-            NSNumber *clamped = gif[(NSString *)kCGImagePropertyGIFDelayTime];
-            if (unclamped != nil && unclamped.doubleValue > 0) {
-                delay = unclamped.doubleValue;
-            } else if (clamped != nil && clamped.doubleValue > 0) {
-                delay = clamped.doubleValue;
-            }
-            CFRelease(properties);
-        }
-        if (delay < 0.05) {
-            delay = 0.05; // cap at ~20fps
-        }
-        [frames addObject:frame];
-        [delays addObject:@(delay)];
-    }
-    CFRelease(source);
-    if (frames.count == 0) {
-        _imageView.image = nil;
-        return;
-    }
-    _frames = [frames copy];
-    _frameDelays = [delays copy];
-    _frameIndex = 0;
-    _imageView.image = frames.firstObject;
-    if (frames.firstObject.size.width > 0) {
-        _imageAspect = frames.firstObject.size.height / frames.firstObject.size.width;
-    }
-}
-
-- (void)setGIFSpeed:(double)speed loopWait:(double)loopWait waitFirstFrame:(BOOL)waitFirstFrame
-{
-    speed = MAX(0.25, MIN(3.0, speed > 0 ? speed : 1.0));
-    loopWait = MAX(0.0, MIN(10.0, loopWait));
-    if (fabs(speed - _gifSpeed) < 0.001 && fabs(loopWait - _gifLoopWait) < 0.001 &&
-        waitFirstFrame == _gifLoopWaitFirstFrame) {
-        return;
-    }
-    _gifSpeed = speed;
-    _gifLoopWait = loopWait;
-    _gifLoopWaitFirstFrame = waitFirstFrame;
-    // Restart the pending frame timer so the new timing applies now
-    // (e.g. while dragging the settings sliders).
-    if (_animationRunning && _frames.count > 1) {
-        [_frameTimer invalidate];
-        _frameTimer = nil;
-        [self scheduleNextFrame];
-    }
-}
-
-- (void)setAnimationRunning:(BOOL)running
-{
-    if (running == _animationRunning && (!running || _frameTimer != nil || _frames.count <= 1)) {
-        return; // avoid resetting the frame timer on every reload
-    }
-    _animationRunning = running;
-    [_frameTimer invalidate];
-    _frameTimer = nil;
-    if (running && _frames.count > 1) {
-        [self scheduleNextFrame];
-    }
-}
-
 - (void)stopAnimation
 {
-    _animationRunning = NO;
-    [_frameTimer invalidate];
-    _frameTimer = nil;
+    if (_animationRunning && _media)
+        _resumeTime=MAX(0.,NSProcessInfo.processInfo.systemUptime-_start);
+    _animationRunning=NO;
+    [self clearPlayback];
 }
-
-- (void)scheduleNextFrame
+- (void)setAnimationRunning:(BOOL)running
 {
-    if (!_animationRunning || _frames.count <= 1) {
-        return;
-    }
-    // Loop-wait state machine:
-    // - Default: hold the last frame for _gifLoopWait, then loop.
-    // - _gifLoopWaitFirstFrame: after the last frame's own delay, jump
-    //   to frame 0 immediately, hold it for _gifLoopWait, then continue
-    //   from frame 1 (frame 0 is not shown twice).
-    BOOL waiting = _waitingAtFirstFrame;
-    NSTimeInterval delay;
-    if (waiting) {
-        // Currently holding frame 0. If the setting was just turned off
-        // or the wait removed, resume almost immediately.
-        delay = (_gifLoopWaitFirstFrame && _gifLoopWait > 0) ? _gifLoopWait : 0.02;
-    } else {
-        delay = _frameDelays[_frameIndex].doubleValue / _gifSpeed;
-        if (delay < 0.02) {
-            delay = 0.02;
-        }
-        if (_frameIndex == _frames.count - 1 && !_gifLoopWaitFirstFrame) {
-            delay += _gifLoopWait; // hold the last frame before looping
-        }
-    }
-    __weak COCharacterView *weakSelf = self;
-    _frameTimer = [NSTimer scheduledTimerWithTimeInterval:delay
-                                                  repeats:NO
-                                                    block:^(NSTimer *timer) {
-        COCharacterView *strongSelf = weakSelf;
-        if (strongSelf == nil || !strongSelf->_animationRunning) {
-            return;
-        }
-        if (strongSelf->_waitingAtFirstFrame) {
-            // Wait finished: continue from frame 1.
-            strongSelf->_waitingAtFirstFrame = NO;
-            strongSelf->_frameIndex = 1 % strongSelf->_frames.count;
-        } else if (strongSelf->_frameIndex == strongSelf->_frames.count - 1 &&
-                   strongSelf->_gifLoopWaitFirstFrame && strongSelf->_gifLoopWait > 0) {
-            // Enter loop wait holding frame 0.
-            strongSelf->_frameIndex = 0;
-            strongSelf->_waitingAtFirstFrame = YES;
-        } else {
-            strongSelf->_frameIndex = (strongSelf->_frameIndex + 1) % strongSelf->_frames.count;
-        }
-        strongSelf->_imageView.image = strongSelf->_frames[strongSelf->_frameIndex];
-        [strongSelf scheduleNextFrame];
+    if (_animationRunning==running) return;
+    if (!running) { [self stopAnimation]; return; }
+    _animationRunning=YES;
+    if (!_loadedPath.length) return;
+    _start=NSProcessInfo.processInfo.systemUptime-_resumeTime;
+    [self decodeIndex:_fps==0 ? 0 : _frameIndex];
+}
+- (void)setGIFSpeed:(double)speed loopWait:(double)wait waitFirstFrame:(BOOL)first fps:(NSInteger)fps
+{
+    speed=isfinite(speed) && speed>0 ? MAX(.25,MIN(3.,speed)) : 1;
+    wait=isfinite(wait) ? MAX(0.,MIN(10.,wait)) : 0;
+    NSInteger rate=CONormalFrameRate((int)fps);
+    if (fabs(_speed-speed)<.001 && fabs(_wait-wait)<.001 && _first==first && _fps==rate) return;
+    double frameStart=_media && _frameIndex>0 && _frameIndex<_media->times.count ?
+        _media->times.end[_frameIndex-1]/speed : 0;
+    _speed=speed; _wait=wait; _first=first; _fps=rate;
+    _start=NSProcessInfo.processInfo.systemUptime-(rate==0 ? 0 : frameStart);
+    [self timingChanged];
+}
+- (void)timingChanged
+{
+    [_timer invalidate]; _timer=nil;
+    if (!_animationRunning || !_media) return;
+    // A pending pre-change decode must never overwrite a new static policy.
+    if (_job) { [_job cancel]; _job=nil; ++_generation; }
+    _nextDecode=0;
+    [self tick];
+}
+- (void)wakeAfter:(double)delay
+{
+    __weak COCharacterView *weakSelf=self;
+    _timer=[NSTimer scheduledTimerWithTimeInterval:MAX(.001,delay) repeats:NO block:^(NSTimer *t){
+        [weakSelf tick];
     }];
 }
-
+- (void)tick
+{
+    [_timer invalidate]; _timer=nil;
+    if (!_animationRunning || !_media || _job || _media->times.count<2) return;
+    if (_fps==0) { if (_frameIndex!=0 && ![_badFrames containsIndex:0]) [self decodeIndex:0]; return; }
+    NSProcessInfo *power=NSProcessInfo.processInfo;
+    int fps=COEffectiveFrameRate((int)_fps,power.lowPowerModeEnabled,(int)power.thermalState);
+    if (!fps) return; // thermal-critical: hold visible frame; resume by notification
+    double now=power.systemUptime;
+    COFrameMoment moment=COFrameAt(&_media->times,now-_start,_speed,_wait,_first);
+    BOOL changed=moment.index!=_frameIndex && ![_badFrames containsIndex:moment.index];
+    if (changed && now>=_nextDecode) {
+        _nextDecode=now+1./fps;
+        [self decodeIndex:moment.index];
+    } else {
+        double delay=changed ? MAX(.001,_nextDecode-now) :
+                      MAX(moment.untilChange,_nextDecode-now);
+        [self wakeAfter:delay];
+    }
+}
+- (void)decodeIndex:(NSUInteger)index
+{
+    if (!_animationRunning || _job || !_loadedPath.length) return;
+    NSUInteger token=_generation;
+    COFrameMedia *existing=_media;
+    NSString *path=_loadedPath;
+    BOOL gif=[_loadedKind isEqualToString:@"gif"];
+    __weak COCharacterView *weakSelf=self;
+    NSBlockOperation *op=[NSBlockOperation blockOperationWithBlock:^{
+        @autoreleasepool {
+            COFrameMedia *media=existing ?: [[COFrameMedia alloc] initWithPath:path animated:gif];
+            NSUInteger actual=(media && index<media->times.count) ? index : 0;
+            UIImage *image=[media frameAt:actual];
+            NSMutableIndexSet *failed=[NSMutableIndexSet indexSet];
+            if (!image && media) {
+                [failed addIndex:actual];
+                // One damaged frame must not abort the entire GIF. On open,
+                // find a valid poster without keeping any extra decoded frames.
+                if (!existing) {
+                    for (NSUInteger i=0;i<media->times.count;i++) {
+                        if (i==actual) continue;
+                        @autoreleasepool { image=[media frameAt:i]; }
+                        if (image) { actual=i; break; }
+                        [failed addIndex:i];
+                    }
+                }
+            }
+            dispatch_async(dispatch_get_main_queue(), ^{
+                COCharacterView *s=weakSelf;
+                if (!s || token!=s->_generation || !s->_animationRunning) return;
+                s->_job=nil;
+                if (!s->_badFrames) s->_badFrames=[NSMutableIndexSet indexSet];
+                [s->_badFrames addIndexes:failed];
+                if (!image) {
+                    if (existing) [s tick];
+                    return; // Entirely corrupt initial movie: no retries until changed.
+                }
+                s->_media=media; s->_frameIndex=actual;
+                s->_imageView.image=image;
+                if (!existing && image.size.width>0) {
+                    s->_imageAspect=image.size.height/image.size.width;
+                    // First image is decoded asynchronously, after initial layout.
+                    CGRect b=s.bounds; b.size.height=b.size.width*s->_imageAspect; s.bounds=b;
+                    s->_start=NSProcessInfo.processInfo.systemUptime-s->_resumeTime;
+                }
+                [s tick];
+            });
+        }
+    }];
+    _job=op;
+    [COFrameDecodeQueue() addOperation:op];
+}
 @end
 
 /// Root view: only character rects receive touches (topmost first);
@@ -524,16 +544,17 @@ static void SpringBoardLockStatusChanged
         if (imagePath != nil) {
             modified = [[NSFileManager defaultManager] attributesOfItemAtPath:imagePath error:nil][NSFileModificationDate];
         }
-        BOOL needsLoad = view.imageView.image == nil ||
+        BOOL needsLoad = !(imagePath == view.loadedPath || [imagePath isEqualToString:view.loadedPath]) ||
             ![kind isEqualToString:view.loadedKind ?: @""] ||
-            (modified != nil && ![modified isEqualToDate:view.loadedImageModified ?: [NSDate distantPast]]);
+            !(modified == view.loadedImageModified || [modified isEqualToDate:view.loadedImageModified]);
         if (needsLoad) {
             view.loadedImageModified = modified;
             [view loadImageAtPath:imagePath kind:kind];
         }
         [view setGIFSpeed:[character[@"gifSpeed"] doubleValue]
                  loopWait:[character[@"gifLoopWait"] doubleValue]
-           waitFirstFrame:[character[@"gifLoopWaitFirstFrame"] boolValue]];
+           waitFirstFrame:[character[@"gifLoopWaitFirstFrame"] boolValue]
+                      fps:[character[@"gifFPS"] isKindOfClass:[NSNumber class]] ? [character[@"gifFPS"] integerValue] : 20];
         // Keep z-order following the character list order.
         [_rootView bringSubviewToFront:view];
     }

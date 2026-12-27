@@ -63,7 +63,7 @@ BOOL IsHUDEnabled(void)
     return WEXITSTATUS(status) != 0;
 }
 
-#define LAUNCH_DAEMON_PATH JBROOT_PATH_CSTRING("/Library/LaunchDaemons/app.charaoverlay.hudservices.plist")
+#define LAUNCH_DAEMON_PATH JBROOT_PATH_CSTRING("/Library/LaunchDaemons/app.charaoverlay2.hudservices.plist")
 
 void SetHUDEnabled(BOOL isEnabled)
 {

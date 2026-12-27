@@ -1,5 +1,5 @@
 #!/bin/sh
-# Build CharaOverlay.tipa with Xcode (macOS only).
+# Build CharaOverlay2.tipa with Xcode (macOS only).
 # Adapted from TrollSpeed's build.sh (Lessica, MIT License).
 set -eu
 
@@ -32,7 +32,7 @@ png('supports/Assets.xcassets/AppIcon.appiconset/AppIcon.png', 1024, (120, 180, 
 png('Resources/icon.png', 180, (120, 180, 255))
 PY
 
-rm -rf CharaOverlay.xcarchive
+rm -rf CharaOverlay2.xcarchive
 PACKAGES_DIR="${PACKAGES_DIR:-packages}"
 mkdir -p "$PACKAGES_DIR"
 
@@ -45,7 +45,7 @@ xcodebuild clean archive \
   -configuration Release \
   -sdk iphoneos \
   -destination 'generic/platform=iOS' \
-  -archivePath CharaOverlay \
+  -archivePath CharaOverlay2 \
   CODE_SIGNING_ALLOWED=NO \
   CODE_SIGNING_REQUIRED=NO \
   CODE_SIGN_IDENTITY="" \
@@ -72,10 +72,10 @@ if [ "$STATUS" -ne 0 ]; then
 fi
 tail -n 20 build.log
 
-APP="CharaOverlay.xcarchive/Products/Applications/CharaOverlay.app"
+APP="CharaOverlay2.xcarchive/Products/Applications/CharaOverlay2.app"
 if [ ! -d "$APP" ]; then
   echo "error: $APP not found" >&2
-  find CharaOverlay.xcarchive -maxdepth 4 -print >&2 || true
+  find CharaOverlay2.xcarchive -maxdepth 4 -print >&2 || true
   exit 1
 fi
 
@@ -88,15 +88,15 @@ if [ -d "$APP/Frameworks" ]; then
     fi
   done
 fi
-ldid -Ssupports/entitlements.plist "$APP/CharaOverlay"
+ldid -Ssupports/entitlements.plist "$APP/CharaOverlay2"
 
 rm -rf Payload
 mkdir Payload
 cp -R "$APP" Payload/
-zip -qr "$PACKAGES_DIR/CharaOverlay_${VERSION}.tipa" Payload
+zip -qr "$PACKAGES_DIR/CharaOverlay2_${VERSION}.tipa" Payload
 rm -rf Payload
 
-echo "Built $PACKAGES_DIR/CharaOverlay_${VERSION}.tipa"
+echo "Built $PACKAGES_DIR/CharaOverlay2_${VERSION}.tipa"
 ls -lh "$PACKAGES_DIR"/
 
 # Build the separate ScreenTranslate app into the same packages dir.

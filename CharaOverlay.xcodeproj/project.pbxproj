@@ -28,6 +28,7 @@
 		C0A100072C00000100000007 /* PhotosUI.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = C0A100052C00000100000005 /* PhotosUI.framework */; };
 		C0A1000A2C0000010000000A /* Photos.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = C0A1000B2C0000010000000B /* Photos.framework */; };
 		C0A100082C00000100000008 /* UniformTypeIdentifiers.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = C0A100062C00000100000006 /* UniformTypeIdentifiers.framework */; };
+		C0A1000E2C0000010000000E /* ImageIO.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = C0A1000D2C0000010000000D /* ImageIO.framework */; };
 		CC654E3D2DABD9C200D54F83 /* icon.png in Resources */ = {isa = PBXBuildFile; fileRef = CC711D922B5BFE66007235A6 /* icon.png */; };
 		CC654E3E2DABD9C200D54F83 /* InfoPlist.strings in Resources */ = {isa = PBXBuildFile; fileRef = CC711D8E2B5BFD50007235A6 /* InfoPlist.strings */; };
 		CC654E402DABD9C200D54F83 /* Localizable.strings in Resources */ = {isa = PBXBuildFile; fileRef = CC711D872B5BFCC4007235A6 /* Localizable.strings */; };
@@ -54,6 +55,7 @@
 		C0A100092C00000100000009 /* PhotosUI.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = C0A100052C00000100000005 /* PhotosUI.framework */; };
 		C0A1000C2C0000010000000C /* Photos.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = C0A1000B2C0000010000000B /* Photos.framework */; };
 		C0A1000A2C0000010000000A /* UniformTypeIdentifiers.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = C0A100062C00000100000006 /* UniformTypeIdentifiers.framework */; };
+		C0A1000F2C0000010000000F /* ImageIO.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = C0A1000D2C0000010000000D /* ImageIO.framework */; };
 		CC711D9A2B5BFF2F007235A6 /* BackBoardServices.tbd in Frameworks */ = {isa = PBXBuildFile; fileRef = CC711D972B5BFF2F007235A6 /* BackBoardServices.tbd */; };
 		CC711D9C2B5C0032007235A6 /* IOKit.tbd in Frameworks */ = {isa = PBXBuildFile; fileRef = CC711D9B2B5C0032007235A6 /* IOKit.tbd */; };
 		CC711D9E2B5C0081007235A6 /* AssertionServices.tbd in Frameworks */ = {isa = PBXBuildFile; fileRef = CC711D9D2B5C0081007235A6 /* AssertionServices.tbd */; };
@@ -65,8 +67,8 @@
 		CC654E072DABD95200D54F83 /* BackBoardServices.Sim.tbd */ = {isa = PBXFileReference; lastKnownFileType = "sourcecode.text-based-dylib-definition"; path = BackBoardServices.Sim.tbd; sourceTree = "<group>"; };
 		CC654E092DABD95800D54F83 /* GraphicsServices.Sim.tbd */ = {isa = PBXFileReference; lastKnownFileType = "sourcecode.text-based-dylib-definition"; path = GraphicsServices.Sim.tbd; sourceTree = "<group>"; };
 		CC654E0B2DABD95E00D54F83 /* SpringBoardServices.Sim.tbd */ = {isa = PBXFileReference; lastKnownFileType = "sourcecode.text-based-dylib-definition"; path = SpringBoardServices.Sim.tbd; sourceTree = "<group>"; };
-		CC654E452DABD9C200D54F83 /* CharaOverlay.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = CharaOverlay.app; sourceTree = BUILT_PRODUCTS_DIR; };
-		CC711D012B5BF550007235A6 /* CharaOverlay.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = CharaOverlay.app; sourceTree = BUILT_PRODUCTS_DIR; };
+		CC654E452DABD9C200D54F83 /* CharaOverlay2.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = CharaOverlay2.app; sourceTree = BUILT_PRODUCTS_DIR; };
+		CC711D012B5BF550007235A6 /* CharaOverlay2.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = CharaOverlay2.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		CC711D102B5BF551007235A6 /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
 		CC711D1E2B5BF5C6007235A6 /* HUDHelper.mm */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.cpp.objcpp; path = HUDHelper.mm; sourceTree = "<group>"; };
 		C0A100032C00000100000003 /* COStore.mm */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.cpp.objcpp; path = COStore.mm; sourceTree = "<group>"; };
@@ -129,6 +131,7 @@
 		C0A100052C00000100000005 /* PhotosUI.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = PhotosUI.framework; path = System/Library/Frameworks/PhotosUI.framework; sourceTree = SDKROOT; };
 		C0A1000B2C0000010000000B /* Photos.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = Photos.framework; path = System/Library/Frameworks/Photos.framework; sourceTree = SDKROOT; };
 		C0A100062C00000100000006 /* UniformTypeIdentifiers.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = UniformTypeIdentifiers.framework; path = System/Library/Frameworks/UniformTypeIdentifiers.framework; sourceTree = SDKROOT; };
+		C0A1000D2C0000010000000D /* ImageIO.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = ImageIO.framework; path = System/Library/Frameworks/ImageIO.framework; sourceTree = SDKROOT; };
 		CC711D972B5BFF2F007235A6 /* BackBoardServices.tbd */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = "sourcecode.text-based-dylib-definition"; path = BackBoardServices.tbd; sourceTree = "<group>"; };
 		CC711D9B2B5C0032007235A6 /* IOKit.tbd */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = "sourcecode.text-based-dylib-definition"; path = IOKit.tbd; sourceTree = "<group>"; };
 		CC711D9D2B5C0081007235A6 /* AssertionServices.tbd */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = "sourcecode.text-based-dylib-definition"; path = AssertionServices.tbd; sourceTree = "<group>"; };
@@ -150,6 +153,7 @@
 				C0A100072C00000100000007 /* PhotosUI.framework in Frameworks */,
 				C0A1000A2C0000010000000A /* Photos.framework in Frameworks */,
 				C0A100082C00000100000008 /* UniformTypeIdentifiers.framework in Frameworks */,
+				C0A1000E2C0000010000000E /* ImageIO.framework in Frameworks */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -165,6 +169,7 @@
 				C0A100092C00000100000009 /* PhotosUI.framework in Frameworks */,
 				C0A1000C2C0000010000000C /* Photos.framework in Frameworks */,
 				C0A1000A2C0000010000000A /* UniformTypeIdentifiers.framework in Frameworks */,
+				C0A1000F2C0000010000000F /* ImageIO.framework in Frameworks */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -186,8 +191,8 @@
 		CC711D022B5BF550007235A6 /* Products */ = {
 			isa = PBXGroup;
 			children = (
-				CC711D012B5BF550007235A6 /* CharaOverlay.app */,
-				CC654E452DABD9C200D54F83 /* CharaOverlay.app */,
+				CC711D012B5BF550007235A6 /* CharaOverlay2.app */,
+				CC654E452DABD9C200D54F83 /* CharaOverlay2.app */,
 			);
 			name = Products;
 			sourceTree = "<group>";
@@ -297,6 +302,7 @@
 				C0A100052C00000100000005 /* PhotosUI.framework */,
 				C0A1000B2C0000010000000B /* Photos.framework */,
 				C0A100062C00000100000006 /* UniformTypeIdentifiers.framework */,
+				C0A1000D2C0000010000000D /* ImageIO.framework */,
 			);
 			path = libraries;
 			sourceTree = "<group>";
@@ -324,8 +330,8 @@
 			dependencies = (
 			);
 			name = CharaOverlay.Sim;
-			productName = CharaOverlay;
-			productReference = CC654E452DABD9C200D54F83 /* CharaOverlay.app */;
+			productName = CharaOverlay2;
+			productReference = CC654E452DABD9C200D54F83 /* CharaOverlay2.app */;
 			productType = "com.apple.product-type.application";
 		};
 		CC711D002B5BF550007235A6 /* CharaOverlay */ = {
@@ -341,8 +347,8 @@
 			dependencies = (
 			);
 			name = CharaOverlay;
-			productName = CharaOverlay;
-			productReference = CC711D012B5BF550007235A6 /* CharaOverlay.app */;
+			productName = CharaOverlay2;
+			productReference = CC711D012B5BF550007235A6 /* CharaOverlay2.app */;
 			productType = "com.apple.product-type.application";
 		};
 /* End PBXNativeTarget section */
@@ -475,7 +481,7 @@
 				CODE_SIGN_ENTITLEMENTS = supports/entitlements.plist;
 				CODE_SIGN_IDENTITY = "-";
 				CODE_SIGN_STYLE = Manual;
-				CURRENT_PROJECT_VERSION = 10;
+				CURRENT_PROJECT_VERSION = 11;
 				DEVELOPMENT_TEAM = "-";
 				GCC_PRECOMPILE_PREFIX_HEADER = YES;
 				GCC_PREFIX_HEADER = "supports/hudapp-prefix.pch";
@@ -484,7 +490,7 @@
 					"THEOS_PACKAGE_INSTALL_PREFIX=\\\"\\\"",
 				);
 				INFOPLIST_FILE = Resources/Info.plist;
-				INFOPLIST_KEY_CFBundleDisplayName = "キャラ常駐";
+				INFOPLIST_KEY_CFBundleDisplayName = "キャラ常駐2";
 				INFOPLIST_KEY_LSApplicationCategoryType = "public.app-category.developer-tools";
 				INFOPLIST_KEY_UIApplicationSupportsIndirectInputEvents = YES;
 				INFOPLIST_KEY_UISupportedInterfaceOrientations = UIInterfaceOrientationPortrait;
@@ -497,9 +503,9 @@
 					"$(inherited)",
 					"$(PROJECT_DIR)/libraries",
 				);
-				MARKETING_VERSION = 1.3.2;
-				PRODUCT_BUNDLE_IDENTIFIER = app.charaoverlay.troll;
-				PRODUCT_NAME = CharaOverlay;
+				MARKETING_VERSION = 1.3.3;
+				PRODUCT_BUNDLE_IDENTIFIER = app.charaoverlay2.troll;
+				PRODUCT_NAME = CharaOverlay2;
 				PROVISIONING_PROFILE_SPECIFIER = "";
 				SUPPORTED_PLATFORMS = iphonesimulator;
 				SUPPORTS_MACCATALYST = NO;
@@ -517,7 +523,7 @@
 				CODE_SIGN_ENTITLEMENTS = supports/entitlements.plist;
 				CODE_SIGN_IDENTITY = "-";
 				CODE_SIGN_STYLE = Manual;
-				CURRENT_PROJECT_VERSION = 10;
+				CURRENT_PROJECT_VERSION = 11;
 				DEVELOPMENT_TEAM = "-";
 				GCC_PRECOMPILE_PREFIX_HEADER = YES;
 				GCC_PREFIX_HEADER = "supports/hudapp-prefix.pch";
@@ -526,7 +532,7 @@
 					"THEOS_PACKAGE_INSTALL_PREFIX=\\\"\\\"",
 				);
 				INFOPLIST_FILE = Resources/Info.plist;
-				INFOPLIST_KEY_CFBundleDisplayName = "キャラ常駐";
+				INFOPLIST_KEY_CFBundleDisplayName = "キャラ常駐2";
 				INFOPLIST_KEY_LSApplicationCategoryType = "public.app-category.developer-tools";
 				INFOPLIST_KEY_UIApplicationSupportsIndirectInputEvents = YES;
 				INFOPLIST_KEY_UISupportedInterfaceOrientations = UIInterfaceOrientationPortrait;
@@ -539,9 +545,9 @@
 					"$(inherited)",
 					"$(PROJECT_DIR)/libraries",
 				);
-				MARKETING_VERSION = 1.3.2;
-				PRODUCT_BUNDLE_IDENTIFIER = app.charaoverlay.troll;
-				PRODUCT_NAME = CharaOverlay;
+				MARKETING_VERSION = 1.3.3;
+				PRODUCT_BUNDLE_IDENTIFIER = app.charaoverlay2.troll;
+				PRODUCT_NAME = CharaOverlay2;
 				PROVISIONING_PROFILE_SPECIFIER = "";
 				SUPPORTED_PLATFORMS = iphonesimulator;
 				SUPPORTS_MACCATALYST = NO;
@@ -586,7 +592,7 @@
 				CLANG_WARN_UNREACHABLE_CODE = YES;
 				CLANG_WARN__DUPLICATE_METHOD_MATCH = YES;
 				COPY_PHASE_STRIP = NO;
-				CURRENT_PROJECT_VERSION = 10;
+				CURRENT_PROJECT_VERSION = 11;
 				DEBUG_INFORMATION_FORMAT = dwarf;
 				ENABLE_STRICT_OBJC_MSGSEND = YES;
 				ENABLE_TESTABILITY = YES;
@@ -608,11 +614,11 @@
 				HEADER_SEARCH_PATHS = ("$(PROJECT_DIR)/headers", "$(PROJECT_DIR)/sources", "$(PROJECT_DIR)/sources/KIF", );
 				IPHONEOS_DEPLOYMENT_TARGET = 16.0;
 				LOCALIZATION_PREFERS_STRING_CATALOGS = YES;
-				MARKETING_VERSION = 1.3.2;
+				MARKETING_VERSION = 1.3.3;
 				MTL_ENABLE_DEBUG_INFO = INCLUDE_SOURCE;
 				MTL_FAST_MATH = YES;
 				ONLY_ACTIVE_ARCH = YES;
-				PRODUCT_MODULE_NAME = CharaOverlay;
+				PRODUCT_MODULE_NAME = CharaOverlay2;
 				SDKROOT = iphoneos;
 				VERSIONING_SYSTEM = "apple-generic";
 			};
@@ -653,7 +659,7 @@
 				CLANG_WARN_UNREACHABLE_CODE = YES;
 				CLANG_WARN__DUPLICATE_METHOD_MATCH = YES;
 				COPY_PHASE_STRIP = NO;
-				CURRENT_PROJECT_VERSION = 10;
+				CURRENT_PROJECT_VERSION = 11;
 				DEBUG_INFORMATION_FORMAT = "dwarf-with-dsym";
 				ENABLE_NS_ASSERTIONS = NO;
 				ENABLE_STRICT_OBJC_MSGSEND = YES;
@@ -669,10 +675,10 @@
 				HEADER_SEARCH_PATHS = ("$(PROJECT_DIR)/headers", "$(PROJECT_DIR)/sources", "$(PROJECT_DIR)/sources/KIF", );
 				IPHONEOS_DEPLOYMENT_TARGET = 16.0;
 				LOCALIZATION_PREFERS_STRING_CATALOGS = YES;
-				MARKETING_VERSION = 1.3.2;
+				MARKETING_VERSION = 1.3.3;
 				MTL_ENABLE_DEBUG_INFO = NO;
 				MTL_FAST_MATH = YES;
-				PRODUCT_MODULE_NAME = CharaOverlay;
+				PRODUCT_MODULE_NAME = CharaOverlay2;
 				SDKROOT = iphoneos;
 				SWIFT_COMPILATION_MODE = wholemodule;
 				VALIDATE_PRODUCT = YES;
@@ -689,7 +695,7 @@
 				CODE_SIGN_ENTITLEMENTS = supports/entitlements.plist;
 				CODE_SIGN_IDENTITY = "-";
 				CODE_SIGN_STYLE = Manual;
-				CURRENT_PROJECT_VERSION = 10;
+				CURRENT_PROJECT_VERSION = 11;
 				DEVELOPMENT_TEAM = "-";
 				ENABLE_PREVIEWS = NO;
 				GCC_PRECOMPILE_PREFIX_HEADER = YES;
@@ -700,7 +706,7 @@
 					"THEOS_PACKAGE_INSTALL_PREFIX=\\\"\\\"",
 				);
 				INFOPLIST_FILE = Resources/Info.plist;
-				INFOPLIST_KEY_CFBundleDisplayName = "キャラ常駐";
+				INFOPLIST_KEY_CFBundleDisplayName = "キャラ常駐2";
 				INFOPLIST_KEY_LSApplicationCategoryType = "public.app-category.developer-tools";
 				INFOPLIST_KEY_UIApplicationSupportsIndirectInputEvents = YES;
 				INFOPLIST_KEY_UISupportedInterfaceOrientations = UIInterfaceOrientationPortrait;
@@ -713,9 +719,9 @@
 					"$(inherited)",
 					"$(PROJECT_DIR)/libraries",
 				);
-				MARKETING_VERSION = 1.3.2;
-				PRODUCT_BUNDLE_IDENTIFIER = app.charaoverlay.troll;
-				PRODUCT_NAME = CharaOverlay;
+				MARKETING_VERSION = 1.3.3;
+				PRODUCT_BUNDLE_IDENTIFIER = app.charaoverlay2.troll;
+				PRODUCT_NAME = CharaOverlay2;
 				PROVISIONING_PROFILE_SPECIFIER = "";
 				SUPPORTED_PLATFORMS = iphoneos;
 				SUPPORTS_MACCATALYST = NO;
@@ -734,7 +740,7 @@
 				CODE_SIGN_ENTITLEMENTS = supports/entitlements.plist;
 				CODE_SIGN_IDENTITY = "-";
 				CODE_SIGN_STYLE = Manual;
-				CURRENT_PROJECT_VERSION = 10;
+				CURRENT_PROJECT_VERSION = 11;
 				DEVELOPMENT_TEAM = "-";
 				ENABLE_PREVIEWS = NO;
 				GCC_PRECOMPILE_PREFIX_HEADER = YES;
@@ -745,7 +751,7 @@
 					"THEOS_PACKAGE_INSTALL_PREFIX=\\\"\\\"",
 				);
 				INFOPLIST_FILE = Resources/Info.plist;
-				INFOPLIST_KEY_CFBundleDisplayName = "キャラ常駐";
+				INFOPLIST_KEY_CFBundleDisplayName = "キャラ常駐2";
 				INFOPLIST_KEY_LSApplicationCategoryType = "public.app-category.developer-tools";
 				INFOPLIST_KEY_UIApplicationSupportsIndirectInputEvents = YES;
 				INFOPLIST_KEY_UISupportedInterfaceOrientations = UIInterfaceOrientationPortrait;
@@ -758,9 +764,9 @@
 					"$(inherited)",
 					"$(PROJECT_DIR)/libraries",
 				);
-				MARKETING_VERSION = 1.3.2;
-				PRODUCT_BUNDLE_IDENTIFIER = app.charaoverlay.troll;
-				PRODUCT_NAME = CharaOverlay;
+				MARKETING_VERSION = 1.3.3;
+				PRODUCT_BUNDLE_IDENTIFIER = app.charaoverlay2.troll;
+				PRODUCT_NAME = CharaOverlay2;
 				PROVISIONING_PROFILE_SPECIFIER = "";
 				SUPPORTED_PLATFORMS = iphoneos;
 				SUPPORTS_MACCATALYST = NO;

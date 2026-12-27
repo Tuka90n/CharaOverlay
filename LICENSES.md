@@ -26,7 +26,7 @@ Apple のプライベートフレームワーク用ヘッダ宣言を含みま�
 
 ## 新規コード
 
-以下は CharaOverlay のために新規に書いたコードです。
+以下は CharaOverlay2 のために新規に書いたコードです。
 `sources/COStore.h/.mm`, `sources/HUDRootViewController.mm`（表示内容）,
 `sources/RootViewController.h/.mm`, `supports/hudapp-bridging-header.h`
 （設定キー定義）, `.github/workflows/build.yml`, `README.md`。

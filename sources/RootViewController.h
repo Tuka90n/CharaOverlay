@@ -1,6 +1,6 @@
 //
 //  RootViewController.h
-//  CharaOverlay
+//  CharaOverlay2
 //
 //  Settings app UI. Interface kept compatible with TrollSpeed's
 //  MainApplicationDelegate (toggle-after-launch + status reload).

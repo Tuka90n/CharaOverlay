@@ -19,7 +19,7 @@
 #import "UIApplication+Private.h"
 #import "JetsamHelper.h"
 
-#define PID_PATH "/var/mobile/Library/Caches/app.charaoverlay.troll.pid"
+#define PID_PATH "/var/mobile/Library/Caches/app.charaoverlay2.troll.pid"
 
 static __used
 NSString *mDeviceModel(void) {
@@ -122,7 +122,7 @@ int main(int argc, char *argv[])
 #if !TARGET_OS_SIMULATOR
         pidPath = JBROOT_PATH_NSSTRING(@"" PID_PATH);
 #else
-        pidPath = [[[[NSFileManager defaultManager] URLsForDirectory:NSCachesDirectory inDomains:NSUserDomainMask].firstObject path] stringByAppendingPathComponent:@"app.charaoverlay.troll.pid"];
+        pidPath = [[[[NSFileManager defaultManager] URLsForDirectory:NSCachesDirectory inDomains:NSUserDomainMask].firstObject path] stringByAppendingPathComponent:@"app.charaoverlay2.troll.pid"];
 #endif
 
         if (strcmp(argv[1], "-hud") == 0)

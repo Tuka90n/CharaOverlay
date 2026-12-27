@@ -17,7 +17,7 @@
     #import "NSUserDefaults+Private.h"
 
 #if !TARGET_OS_SIMULATOR
-    #define USER_DEFAULTS_PATH @"/var/mobile/Library/CharaOverlay/settings.plist"
+    #define USER_DEFAULTS_PATH @"/var/mobile/Library/CharaOverlay2/settings.plist"
 #else
     #define USER_DEFAULTS_PATH ([[NSSearchPathForDirectoriesInDomains(NSLibraryDirectory, NSUserDomainMask, YES) firstObject] stringByAppendingPathComponent:@"settings.plist"])
 #endif
@@ -36,16 +36,16 @@
 #define FADE_OUT_DURATION 0.25
 
 // HUD -> APP: Notify APP that the HUD's view is appeared.
-#define NOTIFY_LAUNCHED_HUD "app.charaoverlay.notification.hud.launched"
+#define NOTIFY_LAUNCHED_HUD "app.charaoverlay2.notification.hud.launched"
 
 // APP -> HUD: Notify HUD to dismiss itself.
-#define NOTIFY_DISMISSAL_HUD "app.charaoverlay.notification.hud.dismissal"
+#define NOTIFY_DISMISSAL_HUD "app.charaoverlay2.notification.hud.dismissal"
 
 // APP -> HUD: Notify HUD that the user defaults has been changed by APP.
-#define NOTIFY_RELOAD_HUD "app.charaoverlay.notification.hud.reload"
+#define NOTIFY_RELOAD_HUD "app.charaoverlay2.notification.hud.reload"
 
 // HUD -> APP: Notify APP that the user defaults has been changed by HUD.
-#define NOTIFY_RELOAD_APP "app.charaoverlay.notification.app.reload"
+#define NOTIFY_RELOAD_APP "app.charaoverlay2.notification.app.reload"
 
 #ifdef __OBJC__
 #import "hudapp-bridging-header.h"

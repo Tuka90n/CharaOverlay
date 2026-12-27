@@ -1,6 +1,6 @@
 //
 //  hudapp-bridging-header.h
-//  CharaOverlay
+//  CharaOverlay2
 //
 //  Originally TrollSpeed's Swift bridging header. No Swift sources
 //  remain; it is imported from the prefix header so HUDHelper's

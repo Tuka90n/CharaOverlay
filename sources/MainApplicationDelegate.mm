@@ -24,7 +24,7 @@
 
 - (BOOL)application:(UIApplication *)application openURL:(nonnull NSURL *)url options:(nonnull NSDictionary<UIApplicationOpenURLOptionsKey,id> *)options
 {
-    if ([url.scheme isEqualToString:@"charaoverlay"]) {
+    if ([url.scheme isEqualToString:@"charaoverlay2"]) {
         if ([url.host isEqualToString:@"toggle"]) {
             [self setupAndNotifyToggleHUDAfterLaunchWithAction:nil];
             return YES;
@@ -41,7 +41,7 @@
 
 - (void)application:(UIApplication *)application performActionForShortcutItem:(UIApplicationShortcutItem *)shortcutItem completionHandler:(void (^)(BOOL succeeded))completionHandler
 {
-    if ([shortcutItem.type isEqualToString:@"app.charaoverlay.shortcut.toggle"])
+    if ([shortcutItem.type isEqualToString:@"app.charaoverlay2.shortcut.toggle"])
     {
         [self setupAndNotifyToggleHUDAfterLaunchWithAction:nil];
     }

@@ -1,6 +1,6 @@
 //
 //  RootViewController.mm
-//  CharaOverlay
+//  CharaOverlay2
 //
 //  Japanese settings UI (new code). Talks to the HUD process through
 //  the shared settings plist + Darwin notifications (COStore), and
@@ -13,9 +13,11 @@
 #import <UniformTypeIdentifiers/UniformTypeIdentifiers.h>
 
 #import "COStore.h"
+#import "COCharacterArchive.h"
 #import "HUDHelper.h"
 #import "MainApplication.h"
 #import "RootViewController.h"
+#import "COImagePreparation.inc"
 
 static BOOL COShouldToggleHUDAfterLaunch = NO;
 
@@ -23,6 +25,7 @@ typedef NS_ENUM(NSInteger, COSection) {
     COSectionStatus = 0,
     COSectionCharacters,
     COSectionDisplay,
+    COSectionSelected,
     COSectionDanger,
     COSectionAbout,
     COSectionCount,
@@ -31,10 +34,13 @@ typedef NS_ENUM(NSInteger, COSection) {
 @interface RootViewController () <UITableViewDataSource, UITableViewDelegate,
                                   PHPickerViewControllerDelegate,
                                   UIDocumentPickerDelegate>
+- (void)pickCharacterBackup;
+- (void)exportSelectedCharacterBackup;
 @end
 
 @implementation RootViewController {
     UITableView *_tableView;
+    __weak UIDocumentPickerViewController *_backupPicker;
     NSMutableDictionary *_settings;
     BOOL _hudRunning;
     BOOL _hudStatusKnown;
@@ -45,6 +51,12 @@ typedef NS_ENUM(NSInteger, COSection) {
     UISlider *_gifSpeedSlider;
     UISlider *_gifLoopWaitSlider;
     UISwitch *_gifLoopWaitFirstFrameSwitch;
+    NSCache<NSString *,UIImage *> *_smallThumbs;
+    NSOperationQueue *_thumbQueue;
+    NSMutableSet<NSString *> *_pendingThumbs;
+    NSMutableDictionary *_pendingSliderFields;
+    BOOL _importBusy;
+    BOOL _sliderFlushScheduled;
     UILabel *_sizeValueLabel;
     UILabel *_opacityValueLabel;
     UILabel *_gifSpeedValueLabel;
@@ -59,7 +71,7 @@ typedef NS_ENUM(NSInteger, COSection) {
 - (void)viewDidLoad
 {
     [super viewDidLoad];
-    self.title = @"キャラ常駐";
+    self.title = @"キャラ常駐2";
     self.view.backgroundColor = [UIColor systemBackgroundColor];
 
     _settings = COLoadSettings();
@@ -70,6 +82,8 @@ typedef NS_ENUM(NSInteger, COSection) {
     _tableView.dataSource = self;
     _tableView.delegate = self;
     [self.view addSubview:_tableView];
+    [[NSNotificationCenter defaultCenter] addObserver:self selector:@selector(flushSliderWhenInactive:)
+                                                 name:UIApplicationWillResignActiveNotification object:nil];
 
     [[NSNotificationCenter defaultCenter] addObserver:self
                                              selector:@selector(toggleAfterLaunchNotification:)
@@ -121,6 +135,7 @@ typedef NS_ENUM(NSInteger, COSection) {
 
 - (void)reloadSettingsFromDisk
 {
+    [self flushSliderChanges];
     _settings = COLoadSettings();
     [_tableView reloadData];
 }
@@ -158,254 +173,218 @@ typedef NS_ENUM(NSInteger, COSection) {
 
 #pragma mark - Character import
 
-- (void)addCharacterWithImageData:(NSData *)data suggestedName:(NSString *)suggestedName
-{
-    UIImage *image = [UIImage imageWithData:data];
-    if (image == nil) {
-        [self showAlertWithTitle:@"読み込めませんでした"
-                         message:@"画像として読み込めませんでした。別のファイルで試してください。"];
-        return;
-    }
-    // GIFs are stored as-is so animation survives; the HUD downscales
-    // frames when decoding. Everything else becomes a PNG capped at
-    // 1024px on the long edge, alpha preserved.
-    BOOL isGIF = CODataIsGIF(data);
-    NSData *fileData = nil;
-    if (isGIF) {
-        fileData = data;
-    } else {
-        UIImage *stored = CODownscaledImage(image, 1024);
-        fileData = UIImagePNGRepresentation(stored);
-        if (fileData == nil) {
-            [self showAlertWithTitle:@"保存できませんでした" message:@"PNGへの変換に失敗しました。"];
-            return;
-        }
-    }
-
-    NSString *characterID = [[NSUUID UUID] UUIDString];
-    NSString *fileName = [characterID stringByAppendingPathExtension:isGIF ? @"gif" : @"png"];
-    NSString *path = [COCharactersDirectoryPath() stringByAppendingPathComponent:fileName];
-    if (![fileData writeToFile:path atomically:YES]) {
-        [self showAlertWithTitle:@"保存できませんでした" message:@"画像ファイルの書き込みに失敗しました。"];
-        return;
-    }
-
-    NSString *name = suggestedName.length > 0 ? suggestedName
-        : [NSString stringWithFormat:@"キャラ%lu",
-           (unsigned long)[_settings[COSettingsKeyCharacters] count] + 1];
-
-    UIAlertController *alert =
-        [UIAlertController alertControllerWithTitle:@"キャラクター名"
-                                            message:@"表示名を入力してください。"
-                                     preferredStyle:UIAlertControllerStyleAlert];
-    [alert addTextFieldWithConfigurationHandler:^(UITextField *textField) {
-        textField.text = name;
-    }];
-    __weak RootViewController *weakSelf = self;
-    [alert addAction:[UIAlertAction actionWithTitle:@"登録"
-                                              style:UIAlertActionStyleDefault
-                                            handler:^(UIAlertAction *action) {
-        RootViewController *strongSelf = weakSelf;
-        NSString *finalName = alert.textFields.firstObject.text;
-        if (finalName.length == 0) {
-            finalName = name;
-        }
-        NSMutableArray *characters = [strongSelf->_settings[COSettingsKeyCharacters] mutableCopy];
-        // New characters start visible, slightly offset from the last
-        // spot so simultaneous characters do not stack exactly.
-        CGFloat offset = (characters.count % 5) * 0.06;
-        NSMutableDictionary *entry = [@{
-            @"id": characterID,
-            @"name": finalName,
-            @"file": fileName,
-            @"kind": isGIF ? @"gif" : @"png",
-            @"visible": @YES,
-            @"centerXRatio": @(MIN(0.9, 0.5 + offset)),
-            @"centerYRatio": @(MIN(0.9, 0.65 + offset * 0.5)),
-            @"sizePoints": strongSelf->_settings[COSettingsKeySizePoints] ?: @180,
-            @"opacity": strongSelf->_settings[COSettingsKeyOpacity] ?: @1.0,
-            @"gifSpeed": @1.0,
-            @"gifLoopWait": @0,
-            @"gifLoopWaitFirstFrame": @NO,
-        } mutableCopy];
-        [characters addObject:entry];
-        strongSelf->_settings[COSettingsKeyCharacters] = characters;
-        strongSelf->_settings[COSettingsKeySelectedCharacterID] = characterID;
-        [strongSelf saveSettingsAndNotifyHUD];
-        [strongSelf->_tableView reloadData];
-    }]];
-    [alert addAction:[UIAlertAction actionWithTitle:@"キャンセル"
-                                              style:UIAlertActionStyleCancel
-                                            handler:^(UIAlertAction *action) {
-        [[NSFileManager defaultManager] removeItemAtPath:path error:nil];
-    }]];
-    [self presentViewController:alert animated:YES completion:nil];
-}
-
 - (void)pickFromPhotos
 {
+    if (_importBusy || self.presentedViewController) return;
     PHPickerConfiguration *configuration =
         [[PHPickerConfiguration alloc] initWithPhotoLibrary:[PHPhotoLibrary sharedPhotoLibrary]];
     configuration.selectionLimit = 1;
+    configuration.preferredAssetRepresentationMode = PHPickerConfigurationAssetRepresentationModeCurrent;
     configuration.filter = [PHPickerFilter imagesFilter];
     PHPickerViewController *picker = [[PHPickerViewController alloc] initWithConfiguration:configuration];
     picker.delegate = self;
     [self presentViewController:picker animated:YES completion:nil];
 }
 
+- (BOOL)beginImageImport {
+    if (_importBusy) return NO;
+    _importBusy = YES;
+    self.navigationItem.prompt = @"画像を確認中…";
+    return YES;
+}
+
+- (void)endImageImport {
+    _importBusy = NO;
+    self.navigationItem.prompt = nil;
+}
+
+- (dispatch_queue_t)imageWorkQueue {
+    static dispatch_queue_t q;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{ q = dispatch_queue_create("character.images.import", DISPATCH_QUEUE_SERIAL); });
+    return q;
+}
+
+- (void)prepareImageData:(NSData *)input suggestedName:(NSString *)suggestion readError:(NSString *)priorError {
+    [self prepareImageData:input suggestedName:suggestion readError:priorError metadata:nil];
+}
+- (void)prepareImageData:(NSData *)input suggestedName:(NSString *)suggestion readError:(NSString *)priorError metadata:(NSDictionary *)metadata {
+    dispatch_async([self imageWorkQueue], ^{
+        @autoreleasepool {
+            NSString *why = priorError;
+            BOOL gif = NO;
+            NSData *stored = why ? nil : COPrepareSelectedImage(input, &gif, &why);
+            dispatch_async(dispatch_get_main_queue(), ^{
+                [self endImageImport];
+                if (!stored) {
+                    [self showAlertWithTitle:@"登録しませんでした" message:why ?: @"画像を読み込めませんでした。"];
+                    return;
+                }
+                [self nameAndRegisterImage:stored gif:gif suggestion:suggestion metadata:metadata];
+            });
+        }
+    });
+}
+
+// Only the system-selected PhotoKit asset is read; no Photos library scan or network request.
+- (void)loadSelectedAsset:(NSString *)identifier suggestion:(NSString *)suggestion fallbackError:(NSString *)failure {
+    if (!identifier.length) { [self prepareImageData:nil suggestedName:nil readError:failure]; return; }
+    dispatch_async([self imageWorkQueue], ^{
+        PHAsset *asset = [PHAsset fetchAssetsWithLocalIdentifiers:@[identifier] options:nil].firstObject;
+        PHAssetResource *resource = nil;
+        for (PHAssetResource *r in (asset ? [PHAssetResource assetResourcesForAsset:asset] : @[])) {
+            if (r.type == PHAssetResourceTypePhoto || r.type == PHAssetResourceTypeFullSizePhoto) { resource = r; break; }
+        }
+        if (!resource) { [self prepareImageData:nil suggestedName:nil readError:failure]; return; }
+        PHAssetResourceManager *manager = [PHAssetResourceManager defaultManager];
+        PHAssetResourceRequestOptions *options = [PHAssetResourceRequestOptions new];
+        options.networkAccessAllowed = NO;
+        NSMutableData *bytes = [NSMutableData data];
+        __block BOOL exceeded = NO;
+        __block PHAssetResourceDataRequestID request = PHInvalidAssetResourceDataRequestID;
+        PHAssetResourceDataRequestID assigned = [manager requestDataForAssetResource:resource options:options
+            dataReceivedHandler:^(NSData *chunk) {
+                PHAssetResourceDataRequestID cancel = PHInvalidAssetResourceDataRequestID;
+                @synchronized (bytes) {
+                    if (exceeded) return;
+                    if (chunk.length > CO_IMPORT_MAX_BYTES - bytes.length) { exceeded = YES; cancel = request; }
+                    else [bytes appendData:chunk];
+                }
+                if (cancel != PHInvalidAssetResourceDataRequestID) [manager cancelDataRequest:cancel];
+            } completionHandler:^(NSError *error) {
+                BOOL tooLarge;
+                @synchronized (bytes) { tooLarge = exceeded; }
+                NSString *why = tooLarge ? @"画像は24 MiB以下にしてください。" :
+                    (error ? @"写真を読み出せませんでした。『ファイル』に保存した画像からも登録できます。" : nil);
+                [self prepareImageData:why ? nil : bytes suggestedName:suggestion readError:why];
+            }];
+        BOOL cancel;
+        @synchronized (bytes) { request = assigned; cancel = exceeded; }
+        if (cancel) [manager cancelDataRequest:assigned];
+    });
+}
+
 - (void)picker:(PHPickerViewController *)picker didFinishPicking:(NSArray<PHPickerResult *> *)results
 {
-    [picker dismissViewControllerAnimated:YES completion:nil];
     PHPickerResult *result = results.firstObject;
-    if (result == nil) {
-        return;
-    }
-    NSItemProvider *provider = result.itemProvider;
-    __weak RootViewController *weakSelf = self;
-    // Preferred route: fetch the asset directly. loadDataRepresentation
-    // on the item provider fails in this TrollStore/no-sandbox context
-    // ("cannot load representation of type public.png") even though the
-    // type is registered, so go through PhotoKit when possible.
-    if (result.assetIdentifier != nil) {
-        PHFetchResult<PHAsset *> *fetch =
-            [PHAsset fetchAssetsWithLocalIdentifiers:@[result.assetIdentifier] options:nil];
-        PHAsset *asset = fetch.firstObject;
-        if (asset != nil) {
-            PHImageRequestOptions *options = [[PHImageRequestOptions alloc] init];
-            options.networkAccessAllowed = YES;
-            options.deliveryMode = PHImageRequestOptionsDeliveryModeHighQualityFormat;
-            [[PHImageManager defaultManager]
-                requestImageDataAndOrientationForAsset:asset
-                                               options:options
-                                         resultHandler:^(NSData *imageData, NSString *dataUTI,
-                                                         CGImagePropertyOrientation orientation,
-                                                         NSDictionary *info) {
-                dispatch_async(dispatch_get_main_queue(), ^{
-                    if (imageData != nil) {
-                        [weakSelf addCharacterWithImageData:imageData suggestedName:nil];
-                    } else {
-                        NSError *error = info[PHImageErrorKey];
-                        [weakSelf showAlertWithTitle:@"読み込めませんでした"
-                                             message:error.localizedDescription ?: @"写真データを取得できませんでした。設定で写真へのアクセスを許可してください。"];
-                    }
-                });
-            }];
-            return;
+    [picker dismissViewControllerAnimated:YES completion:^{
+        if (!result || ![self beginImageImport]) return;
+        NSItemProvider *provider = result.itemProvider;
+        NSArray *registered = provider.registeredTypeIdentifiers;
+        NSString *uti = nil;
+        for (UTType *candidate in @[UTTypeGIF, UTTypePNG, UTTypeJPEG, UTTypeHEIC, UTTypeHEIF]) {
+            if ([registered containsObject:candidate.identifier]) { uti = candidate.identifier; break; }
         }
-    }
-    // Pick a type the provider actually registered. hasItemConformingTo
-    // is not enough: a JPEG asset can report conformance paths that make
-    // loadDataRepresentationForTypeIdentifier:public.png fail with
-    // "cannot load representation of type public.png".
-    NSArray<NSString *> *registered = provider.registeredTypeIdentifiers;
-    NSString *typeIdentifier = nil;
-    if ([registered containsObject:UTTypeGIF.identifier]) {
-        typeIdentifier = UTTypeGIF.identifier; // keep animation
-    } else if ([registered containsObject:UTTypePNG.identifier]) {
-        typeIdentifier = UTTypePNG.identifier; // keep transparency
-    } else {
-        for (NSString *candidate in registered) {
-            UTType *type = [UTType typeWithIdentifier:candidate];
-            if (type != nil && [type conformsToType:UTTypeImage]) {
-                typeIdentifier = candidate;
-                break;
+        if (!uti) {
+            for (NSString *candidate in registered) {
+                if ([[UTType typeWithIdentifier:candidate] conformsToType:UTTypeImage]) { uti = candidate; break; }
             }
         }
-    }
-    if (typeIdentifier != nil) {
-        [provider loadDataRepresentationForTypeIdentifier:typeIdentifier
-                                        completionHandler:^(NSData *data, NSError *error) {
-            dispatch_async(dispatch_get_main_queue(), ^{
-                if (data != nil) {
-                    [weakSelf addCharacterWithImageData:data suggestedName:nil];
-                } else if ([provider canLoadObjectOfClass:[UIImage class]]) {
-                    [provider loadObjectOfClass:[UIImage class]
-                              completionHandler:^(__kindof id<NSItemProviderReading> object, NSError *loadError) {
-                        dispatch_async(dispatch_get_main_queue(), ^{
-                            UIImage *image = (UIImage *)object;
-                            NSData *png = image != nil ? UIImagePNGRepresentation(image) : nil;
-                            if (png != nil) {
-                                [weakSelf addCharacterWithImageData:png suggestedName:nil];
-                            } else {
-                                [weakSelf showAlertWithTitle:@"読み込めませんでした"
-                                                     message:[NSString stringWithFormat:@"%@\n形式: %@", loadError.localizedDescription ?: error.localizedDescription ?: @"画像データを取得できませんでした。", [registered componentsJoinedByString:@", "]]];
-                            }
-                        });
-                    }];
-                } else {
-                    [weakSelf showAlertWithTitle:@"読み込めませんでした"
-                                         message:error.localizedDescription ?: @"画像データを取得できませんでした。"];
-                }
-            });
+        NSString *name = provider.suggestedName.stringByDeletingPathExtension;
+        if (!uti) {
+            [self loadSelectedAsset:result.assetIdentifier suggestion:name fallbackError:@"写真の形式に対応していません。"];
+            return;
+        }
+        [provider loadFileRepresentationForTypeIdentifier:uti completionHandler:^(NSURL *url, NSError *error) {
+            @autoreleasepool {
+                // This provider URL expires when its callback returns. Consume it here, under the byte cap.
+                NSString *why = nil;
+                NSData *bytes = url ? COReadSelectedImageFile(url, &why) : nil;
+                if (url) { [self prepareImageData:bytes suggestedName:name readError:why]; return; }
+                [self loadSelectedAsset:result.assetIdentifier suggestion:name
+                          fallbackError:@"写真を読み出せませんでした。ファイルに保存してから登録してください。"];
+            }
         }];
-        return;
-    }
-    // Fallback: let the system vend a UIImage.
-    if ([provider canLoadObjectOfClass:[UIImage class]]) {
-        [provider loadObjectOfClass:[UIImage class]
-                  completionHandler:^(__kindof id<NSItemProviderReading> object, NSError *error) {
-            dispatch_async(dispatch_get_main_queue(), ^{
-                UIImage *image = (UIImage *)object;
-                NSData *data = image != nil ? UIImagePNGRepresentation(image) : nil;
-                if (data != nil) {
-                    [weakSelf addCharacterWithImageData:data suggestedName:nil];
-                } else if ([provider canLoadObjectOfClass:[UIImage class]]) {
-                    [provider loadObjectOfClass:[UIImage class]
-                              completionHandler:^(__kindof id<NSItemProviderReading> object, NSError *loadError) {
-                        dispatch_async(dispatch_get_main_queue(), ^{
-                            UIImage *image = (UIImage *)object;
-                            NSData *png = image != nil ? UIImagePNGRepresentation(image) : nil;
-                            if (png != nil) {
-                                [weakSelf addCharacterWithImageData:png suggestedName:nil];
-                            } else {
-                                [weakSelf showAlertWithTitle:@"読み込めませんでした"
-                                                     message:[NSString stringWithFormat:@"%@\n形式: %@", loadError.localizedDescription ?: error.localizedDescription ?: @"画像データを取得できませんでした。", [registered componentsJoinedByString:@", "]]];
-                            }
-                        });
-                    }];
-                } else {
-                    [weakSelf showAlertWithTitle:@"読み込めませんでした"
-                                         message:error.localizedDescription ?: @"画像データを取得できませんでした。"];
-                }
-            });
-        }];
-        return;
-    }
-    [self showAlertWithTitle:@"読み込めませんでした"
-                     message:@"対応していない画像形式です。PNG/GIF画像を選んでください。"];
+    }];
 }
+
+#include "COCharacterBackupUI.inc"
 
 - (void)pickFromFiles
 {
-    // Allow any file and validate as an image on load: some PNGs saved
-    // by other apps carry unexpected type identifiers and would be
-    // greyed out by a UTTypePNG/UTTypeImage-only picker.
+    if (_importBusy || self.presentedViewController) return;
+    // Don't depend on file extension; after selection validate the image's actual content.
     UIDocumentPickerViewController *picker =
-        [[UIDocumentPickerViewController alloc] initForOpeningContentTypes:@[UTTypeData]
-                                                                    asCopy:NO];
+        [[UIDocumentPickerViewController alloc] initForOpeningContentTypes:@[UTTypeData] asCopy:NO];
     picker.delegate = self;
     picker.allowsMultipleSelection = NO;
     [self presentViewController:picker animated:YES completion:nil];
 }
 
-- (void)documentPicker:(UIDocumentPickerViewController *)controller
-    didPickDocumentsAtURLs:(NSArray<NSURL *> *)urls
-{
-    NSURL *url = urls.firstObject;
-    if (url == nil) {
+- (void)documentPicker:(UIDocumentPickerViewController *)controller didPickDocumentsAtURLs:(NSArray<NSURL *> *)urls {
+    if (controller == _backupPicker) {
+        _backupPicker = nil;
+        [self importSelectedCharacterBackup:urls.firstObject];
         return;
     }
-    BOOL scoped = [url startAccessingSecurityScopedResource];
-    NSData *data = [NSData dataWithContentsOfURL:url];
-    if (scoped) {
-        [url stopAccessingSecurityScopedResource];
-    }
-    NSString *name = [[url lastPathComponent] stringByDeletingPathExtension];
-    if (data != nil) {
-        [self addCharacterWithImageData:data suggestedName:name];
-    } else {
-        [self showAlertWithTitle:@"読み込めませんでした" message:@"ファイルを読めませんでした。"];
-    }
+    NSURL *url = urls.firstObject;
+    if (!url || ![self beginImageImport]) return;
+    dispatch_async([self imageWorkQueue], ^{
+        BOOL scoped = [url startAccessingSecurityScopedResource];
+        NSFileCoordinator *coordinator = [[NSFileCoordinator alloc] initWithFilePresenter:nil];
+        NSError *coordError = nil;
+        __block NSData *bytes = nil;
+        __block NSString *why = nil;
+        [coordinator coordinateReadingItemAtURL:url options:0 error:&coordError byAccessor:^(NSURL *readURL) {
+            NSString *localFailure = nil;
+            bytes = COReadSelectedImageFile(readURL, &localFailure);
+            why = localFailure;
+        }];
+        if (scoped) [url stopAccessingSecurityScopedResource];
+        [self prepareImageData:bytes suggestedName:url.lastPathComponent.stringByDeletingPathExtension
+                     readError:why ?: coordError.localizedDescription];
+    });
+}
+
+- (void)nameAndRegisterImage:(NSData *)data gif:(BOOL)isGIF suggestion:(NSString *)suggestion metadata:(NSDictionary *)metadata {
+    NSString *name = CORegularName(suggestion, [NSString stringWithFormat:@"キャラ%lu",
+        (unsigned long)[_settings[COSettingsKeyCharacters] count] + 1]);
+    UIAlertController *alert = [UIAlertController alertControllerWithTitle:@"キャラクターを登録" message:nil
+                                                           preferredStyle:UIAlertControllerStyleAlert];
+    [alert addTextFieldWithConfigurationHandler:^(UITextField *f){ f.text = name; f.clearButtonMode = UITextFieldViewModeWhileEditing; }];
+    [alert addAction:[UIAlertAction actionWithTitle:@"キャンセル" style:UIAlertActionStyleCancel handler:nil]];
+    __weak UIAlertController *dialog = alert;
+    [alert addAction:[UIAlertAction actionWithTitle:@"登録" style:UIAlertActionStyleDefault handler:^(UIAlertAction *a){
+        NSString *finalName = CORegularName(dialog.textFields.firstObject.text, name);
+        if (![self beginImageImport]) return;
+        NSString *uuid = NSUUID.UUID.UUIDString;
+        NSString *fileName = [uuid stringByAppendingPathExtension:isGIF ? @"gif" : @"png"];
+        dispatch_async([self imageWorkQueue], ^{
+            NSString *path = [COCharactersDirectoryPath() stringByAppendingPathComponent:fileName];
+            NSError *error = nil;
+            BOOL saved = [data writeToFile:path options:NSDataWritingAtomic error:&error];
+            dispatch_async(dispatch_get_main_queue(), ^{
+                [self endImageImport];
+                if (!saved) { [self showAlertWithTitle:@"保存できませんでした" message:error.localizedDescription]; return; }
+                [self flushSliderChanges];
+                NSMutableDictionary *settings = COLoadSettings();
+                NSMutableArray *characters = [settings[COSettingsKeyCharacters] mutableCopy];
+                CGFloat off = (characters.count % 5) * 0.06;
+                NSMutableDictionary *entry = [@{@"id":uuid, @"name":finalName, @"file":fileName,
+                    @"kind":isGIF ? @"gif" : @"png", @"visible":@YES,
+                    @"centerXRatio":@(MIN(0.9, 0.5+off)), @"centerYRatio":@(MIN(0.9, 0.65+off*0.5)),
+                    @"sizePoints":settings[COSettingsKeySizePoints] ?: @180, @"opacity":settings[COSettingsKeyOpacity] ?: @1.0,
+                    @"gifFPS":@20, @"gifSpeed":@1.0, @"gifLoopWait":@0, @"gifLoopWaitFirstFrame":@NO} mutableCopy];
+                if (metadata) {
+                    // COArchiveDecode supplies normalized numeric settings. Never accept paths, an ID or visibility.
+                    for (NSString *field in @[@"sizePoints",@"opacity",@"centerXRatio",@"centerYRatio",@"gifSpeed",@"gifLoopWait",@"gifLoopWaitFirstFrame",@"gifFPS"]) {
+                        if ([metadata[field] isKindOfClass:NSNumber.class]) entry[field] = metadata[field];
+                    }
+                }
+                [characters addObject:entry];
+                settings[COSettingsKeyCharacters] = characters;
+                settings[COSettingsKeySelectedCharacterID] = uuid;
+                if (!COSaveSettings(settings, NOTIFY_RELOAD_HUD)) {
+                    [[NSFileManager defaultManager] removeItemAtPath:path error:NULL]; // only the freshly created UUID
+                    [self showAlertWithTitle:@"登録しませんでした" message:@"設定を保存できませんでした。空き容量をご確認ください。"];
+                    return;
+                }
+                self->_settings = settings;
+                [self->_tableView reloadData];
+            });
+        });
+    }]];
+    [self presentViewController:alert animated:YES completion:nil];
 }
 
 - (void)showAlertWithTitle:(NSString *)title message:(NSString *)message
@@ -474,7 +453,7 @@ typedef NS_ENUM(NSInteger, COSection) {
     }
     _settings[COSettingsKeySizePoints] = @(sender.value);
     _sizeValueLabel.text = [NSString stringWithFormat:@"%.0f pt", sender.value];
-    [self saveSettingsAndNotifyHUD];
+    [self sliderChangedKey:@"sizePoints" value:@(sender.value)];
 }
 
 - (void)opacitySliderChanged:(UISlider *)sender
@@ -485,7 +464,7 @@ typedef NS_ENUM(NSInteger, COSection) {
     }
     _settings[COSettingsKeyOpacity] = @(sender.value);
     _opacityValueLabel.text = [NSString stringWithFormat:@"%.0f%%", sender.value * 100];
-    [self saveSettingsAndNotifyHUD];
+    [self sliderChangedKey:@"opacity" value:@(sender.value)];
 }
 
 - (void)gifSpeedSliderChanged:(UISlider *)sender
@@ -495,7 +474,7 @@ typedef NS_ENUM(NSInteger, COSection) {
         character[@"gifSpeed"] = @(sender.value);
     }
     _gifSpeedValueLabel.text = [NSString stringWithFormat:@"%.2fx", sender.value];
-    [self saveSettingsAndNotifyHUD];
+    [self sliderChangedKey:@"gifSpeed" value:@(sender.value)];
 }
 
 - (void)gifLoopWaitSliderChanged:(UISlider *)sender
@@ -505,7 +484,7 @@ typedef NS_ENUM(NSInteger, COSection) {
         character[@"gifLoopWait"] = @(sender.value);
     }
     _gifLoopWaitValueLabel.text = [NSString stringWithFormat:@"%.1f秒", sender.value];
-    [self saveSettingsAndNotifyHUD];
+    [self sliderChangedKey:@"gifLoopWait" value:@(sender.value)];
 }
 
 - (void)gifLoopWaitFirstFrameSwitchChanged:(UISwitch *)sender
@@ -539,6 +518,203 @@ typedef NS_ENUM(NSInteger, COSection) {
     [_tableView reloadData];
 }
 
+#pragma mark - In-app character controls (public UIKit)
+
+- (void)cacheThumbnailFor:(NSDictionary *)character cell:(UITableViewCell *)cell {
+    if (!_smallThumbs) {
+        _smallThumbs = [NSCache new]; _smallThumbs.totalCostLimit = 2 * 1024 * 1024; _smallThumbs.countLimit = 40;
+        _thumbQueue = [NSOperationQueue new]; _thumbQueue.maxConcurrentOperationCount = 1;
+        _thumbQueue.qualityOfService = NSQualityOfServiceUtility;
+        _pendingThumbs = [NSMutableSet set];
+    }
+    NSString *path = COImagePathForCharacter(character);
+    if (!path.length) return;
+    UIImage *cached = [_smallThumbs objectForKey:path];
+    cell.imageView.contentMode = UIViewContentModeScaleAspectFit;
+    cell.imageView.image = cached ?: [UIImage systemImageNamed:@"person.crop.square"];
+    if (cached || [_pendingThumbs containsObject:path]) return;
+    [_pendingThumbs addObject:path];
+    __weak RootViewController *weakSelf = self;
+    [_thumbQueue addOperationWithBlock:^{
+        @autoreleasepool {
+            UIImage *decoded = COLoadImageAtPath(path, 96);
+            // Present a stable 32 pt icon, not 96 layout points.
+            UIImage *thumb = decoded.CGImage ? [UIImage imageWithCGImage:decoded.CGImage scale:3 orientation:UIImageOrientationUp] : nil;
+            dispatch_async(dispatch_get_main_queue(), ^{
+                RootViewController *vc = weakSelf;
+                if (!vc) return;
+                [vc->_pendingThumbs removeObject:path];
+                if (!thumb) return;
+                [vc->_smallThumbs setObject:thumb forKey:path cost:96*96*4];
+                NSArray *rows = vc->_settings[COSettingsKeyCharacters];
+                for (NSIndexPath *idx in vc->_tableView.indexPathsForVisibleRows) {
+                    if (idx.section == COSectionCharacters && idx.row < (NSInteger)rows.count &&
+                        [COImagePathForCharacter(rows[idx.row]) isEqualToString:path]) {
+                        UITableViewCell *shown = [vc->_tableView cellForRowAtIndexPath:idx];
+                        shown.imageView.image = thumb; [shown setNeedsLayout];
+                    }
+                }
+            });
+        }
+    }];
+}
+
+// Coalesce slider writes, retaining the most recent value per avatar/field. Read the current
+// file before committing so an intervening position change is not reset to our old snapshot.
+- (void)sliderChangedKey:(NSString *)key value:(NSNumber *)value {
+    if (!_pendingSliderFields) _pendingSliderFields = [NSMutableDictionary dictionary];
+    NSMutableDictionary *selected = [self selectedCharacterEntry];
+    NSString *uuid = selected[@"id"];
+    if ([uuid isKindOfClass:NSString.class] && uuid.length) {
+        if (!_pendingSliderFields[uuid]) _pendingSliderFields[uuid] = [NSMutableDictionary dictionary];
+        _pendingSliderFields[uuid][key] = value;
+    }
+    if ([key isEqualToString:@"sizePoints"] || [key isEqualToString:@"opacity"]) {
+        if (!_pendingSliderFields[@"__global"]) _pendingSliderFields[@"__global"] = [NSMutableDictionary dictionary];
+        _pendingSliderFields[@"__global"][key] = value;
+    }
+    if (!_sliderFlushScheduled) {
+        _sliderFlushScheduled = YES;
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, NSEC_PER_SEC/5), dispatch_get_main_queue(), ^{
+            [self flushSliderChanges];
+        });
+    }
+}
+
+- (void)flushSliderChanges {
+    _sliderFlushScheduled = NO;
+    if (!_pendingSliderFields.count) return;
+    NSMutableDictionary *latest = COLoadSettings();
+    NSDictionary *global = _pendingSliderFields[@"__global"];
+    if (global[@"sizePoints"]) latest[COSettingsKeySizePoints] = global[@"sizePoints"];
+    if (global[@"opacity"]) latest[COSettingsKeyOpacity] = global[@"opacity"];
+    for (NSMutableDictionary *c in latest[COSettingsKeyCharacters]) {
+        if (![c[@"id"] isKindOfClass:NSString.class]) continue;
+        NSDictionary *patch = _pendingSliderFields[c[@"id"]];
+        if (patch) [c addEntriesFromDictionary:patch];
+    }
+    if (COSaveSettings(latest, NOTIFY_RELOAD_HUD)) {
+        _settings = latest;
+        [_pendingSliderFields removeAllObjects];
+    } else {
+        // Disk could be full. Keep pending values for the next change and don't spam alerts.
+        self.navigationItem.prompt = @"変更を保存できませんでした。空き容量をご確認ください。";
+    }
+}
+
+- (void)flushSliderWhenInactive:(NSNotification *)notification {
+    (void)notification; [self flushSliderChanges];
+}
+
+- (void)viewWillDisappear:(BOOL)animated {
+    [self flushSliderChanges];
+    [super viewWillDisappear:animated];
+}
+
+- (void)locateMenu:(UIAlertController *)menu at:(NSIndexPath *)index {
+    UIPopoverPresentationController *pop = menu.popoverPresentationController;
+    if (pop) {
+        pop.sourceView = _tableView;
+        pop.sourceRect = [_tableView rectForRowAtIndexPath:index];
+    }
+    [self presentViewController:menu animated:YES completion:nil];
+}
+
+- (void)editCharacter:(NSString *)uuid fields:(NSDictionary *)fields {
+    if (!uuid) return;
+    [self flushSliderChanges];
+    NSMutableDictionary *latest = COLoadSettings();
+    for (NSMutableDictionary *character in latest[COSettingsKeyCharacters]) {
+        if ([character[@"id"] isEqualToString:uuid]) {
+            [character addEntriesFromDictionary:fields];
+            if (!COSaveSettings(latest, NOTIFY_RELOAD_HUD)) {
+                [self showAlertWithTitle:@"保存できませんでした" message:@"既存の登録は変更していません。"]; return;
+            }
+            _settings = latest; [_tableView reloadData]; return;
+        }
+    }
+}
+
+- (void)previewCharacter:(NSDictionary *)character {
+    NSString *path = COImagePathForCharacter(character);
+    if (!path.length) { [self showAlertWithTitle:@"画像が見つかりません" message:@"ファイルが残っているか確認してください。"]; return; }
+    UIViewController *screen = [UIViewController new]; screen.title = character[@"name"] ?: @"プレビュー";
+    screen.view.backgroundColor = [UIColor secondarySystemBackgroundColor];
+    UIImageView *pic = [UIImageView new]; pic.contentMode = UIViewContentModeScaleAspectFit;
+    pic.isAccessibilityElement = YES; pic.accessibilityLabel = @"キャラクター画像（GIFは先頭コマ）";
+    pic.translatesAutoresizingMaskIntoConstraints = NO; [screen.view addSubview:pic];
+    UILayoutGuide *guide = screen.view.safeAreaLayoutGuide;
+    [NSLayoutConstraint activateConstraints:@[[pic.topAnchor constraintEqualToAnchor:guide.topAnchor constant:16],
+        [pic.bottomAnchor constraintEqualToAnchor:guide.bottomAnchor constant:-16],
+        [pic.leadingAnchor constraintEqualToAnchor:guide.leadingAnchor constant:16],
+        [pic.trailingAnchor constraintEqualToAnchor:guide.trailingAnchor constant:-16]]];
+    __weak typeof(self) weakSelf = self;
+    screen.navigationItem.rightBarButtonItem = [[UIBarButtonItem alloc] initWithBarButtonSystemItem:UIBarButtonSystemItemDone
+        target:self action:@selector(closeImagePreview)];
+    screen.navigationItem.prompt = @"画像を確認中…";
+    UINavigationController *nav = [[UINavigationController alloc] initWithRootViewController:screen];
+    nav.modalPresentationStyle = UIModalPresentationFormSheet;
+    [self presentViewController:nav animated:YES completion:nil];
+    dispatch_async([self imageWorkQueue], ^{
+        UIImage *image = COLoadImageAtPath(path, 1024);
+        dispatch_async(dispatch_get_main_queue(), ^{
+            if (!weakSelf || weakSelf.presentedViewController != nav) return;
+            pic.image = image;
+            screen.navigationItem.prompt = image ? ([COCharacterKind(character) isEqualToString:@"gif"] ? @"GIF・先頭フレーム" : nil) : @"画像を読み込めませんでした。";
+        });
+    });
+}
+
+- (void)closeImagePreview {
+    [self dismissViewControllerAnimated:YES completion:nil];
+}
+
+- (void)selectedActionAtIndex:(NSIndexPath *)index {
+    if (_importBusy || self.presentedViewController) return;
+    NSDictionary *character = [self selectedCharacterEntry];
+    NSString *uuid = character[@"id"];
+    if (!uuid) return;
+    if (index.row == 0) { [self previewCharacter:character]; return; }
+    if (index.row == 4) { [self exportSelectedCharacterBackup]; return; }
+    if (index.row == 1) {
+        UIAlertController *menu = [UIAlertController alertControllerWithTitle:@"名前を変更" message:nil preferredStyle:UIAlertControllerStyleAlert];
+        [menu addTextFieldWithConfigurationHandler:^(UITextField *f){ f.text = character[@"name"]; f.clearButtonMode = UITextFieldViewModeWhileEditing; }];
+        [menu addAction:[UIAlertAction actionWithTitle:@"キャンセル" style:UIAlertActionStyleCancel handler:nil]];
+        __weak UIAlertController *dialog = menu;
+        [menu addAction:[UIAlertAction actionWithTitle:@"保存" style:UIAlertActionStyleDefault handler:^(UIAlertAction *a){
+            NSString *name = CORegularName(dialog.textFields.firstObject.text, nil);
+            if (name.length) [self editCharacter:uuid fields:@{@"name":name}];
+        }]];
+        [self presentViewController:menu animated:YES completion:nil]; return;
+    }
+    BOOL placing = index.row == 2;
+    if (!placing && ![COCharacterKind(character) isEqualToString:@"gif"]) return;
+    UIAlertController *menu = [UIAlertController alertControllerWithTitle:placing ? @"配置" : @"GIFの描画上限"
+        message:placing ? nil : @"数字が小さいほど描画回数を抑えます。静止は先頭コマのみ表示します。"
+        preferredStyle:UIAlertControllerStyleActionSheet];
+    if (placing) {
+        NSArray *names = @[@"左上", @"右上", @"中央", @"左下", @"右下"];
+        NSArray *points = @[@[@0.2,@0.22],@[@0.8,@0.22],@[@0.5,@0.5],@[@0.2,@0.78],@[@0.8,@0.78]];
+        for (NSUInteger i=0; i<names.count; i++) {
+            NSArray *pt = points[i];
+            [menu addAction:[UIAlertAction actionWithTitle:names[i] style:UIAlertActionStyleDefault handler:^(UIAlertAction *a){
+                [self editCharacter:uuid fields:@{@"centerXRatio":pt[0], @"centerYRatio":pt[1]}];
+            }]];
+        }
+    } else {
+        NSInteger selected = [(character[@"gifFPS"] ?: @20) integerValue];
+        for (NSNumber *value in @[@0,@15,@20,@30]) {
+            NSString *name = value.integerValue ? [NSString stringWithFormat:@"%@ fps", value] : @"静止画";
+            if (value.integerValue == selected) name = [@"✓  " stringByAppendingString:name];
+            [menu addAction:[UIAlertAction actionWithTitle:name style:UIAlertActionStyleDefault handler:^(UIAlertAction *a){
+                [self editCharacter:uuid fields:@{@"gifFPS":value}];
+            }]];
+        }
+    }
+    [menu addAction:[UIAlertAction actionWithTitle:@"キャンセル" style:UIAlertActionStyleCancel handler:nil]];
+    [self locateMenu:menu at:index];
+}
+
 #pragma mark - UITableViewDataSource
 
 - (NSInteger)numberOfSectionsInTableView:(UITableView *)tableView
@@ -552,6 +728,7 @@ typedef NS_ENUM(NSInteger, COSection) {
         case COSectionStatus: return @"状態";
         case COSectionCharacters: return @"キャラクター";
         case COSectionDisplay: return @"表示設定";
+        case COSectionSelected: return [self selectedCharacterEntry] ? @"選択中のキャラ" : nil;
         case COSectionDanger: return @"安全停止";
         case COSectionAbout: return @"このアプリについて";
         default: return nil;
@@ -578,8 +755,9 @@ typedef NS_ENUM(NSInteger, COSection) {
 {
     switch (section) {
         case COSectionStatus: return 3;
-        case COSectionCharacters: return [_settings[COSettingsKeyCharacters] count] + 2;
+        case COSectionCharacters: return [_settings[COSettingsKeyCharacters] count] + 3;
         case COSectionDisplay: return 7;
+        case COSectionSelected: return [self selectedCharacterEntry] ? 5 : 0;
         case COSectionDanger: return 1;
         case COSectionAbout: return 1;
         default: return 0;
@@ -629,10 +807,7 @@ typedef NS_ENUM(NSInteger, COSection) {
             if (indexPath.row < (NSInteger)characters.count) {
                 NSDictionary *character = characters[indexPath.row];
                 cell.textLabel.text = character[@"name"];
-                NSString *path = COImagePathForCharacter(character);
-                // First frame for GIFs (thumbnail at index 0).
-                cell.imageView.image = COLoadImageAtPath(path, 128);
-                cell.imageView.contentMode = UIViewContentModeScaleAspectFit;
+                [self cacheThumbnailFor:character cell:cell];
                 BOOL selected = [character[@"id"] isEqualToString:_settings[COSettingsKeySelectedCharacterID]];
                 BOOL isGIF = [COCharacterKind(character) isEqualToString:@"gif"];
                 if (selected && isGIF) {
@@ -655,7 +830,7 @@ typedef NS_ENUM(NSInteger, COSection) {
                 cell.textLabel.textColor = [UIColor systemBlueColor];
                 cell.selectionStyle = UITableViewCellSelectionStyleDefault;
             } else {
-                cell.textLabel.text = @"ファイルからPNG/GIFを登録";
+                cell.textLabel.text = indexPath.row == (NSInteger)characters.count + 1 ? @"ファイルからPNG/GIFを登録" : @"バックアップから復元";
                 cell.textLabel.textColor = [UIColor systemBlueColor];
                 cell.selectionStyle = UITableViewCellSelectionStyleDefault;
             }
@@ -749,6 +924,23 @@ typedef NS_ENUM(NSInteger, COSection) {
             }
             break;
         }
+        case COSectionSelected: {
+            NSDictionary *c = [self selectedCharacterEntry];
+            BOOL gif = [COCharacterKind(c) isEqualToString:@"gif"];
+            NSArray *titles = @[@"プレビュー", @"名前を変更", @"配置", @"GIFの描画上限", @"バックアップを書き出す"];
+            cell.textLabel.text = titles[indexPath.row];
+            if (indexPath.row == 0) cell.detailTextLabel.text = gif ? @"先頭コマ" : @"静止画";
+            if (indexPath.row == 1) cell.detailTextLabel.text = c[@"name"];
+            if (indexPath.row == 3) {
+                NSNumber *fps = c[@"gifFPS"] ?: @20;
+                cell.detailTextLabel.text = !gif ? @"GIFのみ" : (fps.integerValue ? [NSString stringWithFormat:@"%@ fps",fps] : @"静止画");
+            }
+            if (indexPath.row != 3 || gif) {
+                cell.accessoryType = UITableViewCellAccessoryDisclosureIndicator;
+                cell.selectionStyle = UITableViewCellSelectionStyleDefault;
+            } else cell.textLabel.textColor = UIColor.secondaryLabelColor;
+            break;
+        }
         case COSectionDanger: {
             cell.textLabel.text = @"常駐表示を安全に停止";
             cell.textLabel.textColor = [UIColor systemRedColor];
@@ -760,6 +952,10 @@ typedef NS_ENUM(NSInteger, COSection) {
             cell.detailTextLabel.text = [NSString stringWithFormat:@"%@ (%@)", [NSBundle mainBundle].infoDictionary[@"CFBundleShortVersionString"] ?: @"?", [NSBundle mainBundle].infoDictionary[@"CFBundleVersion"] ?: @"?"];
             break;
         }
+    }
+    if ([cell.accessoryView isKindOfClass:UISlider.class]) {
+        [(UISlider *)cell.accessoryView addTarget:self action:@selector(flushSliderChanges)
+            forControlEvents:UIControlEventTouchUpInside|UIControlEventTouchUpOutside|UIControlEventTouchCancel];
     }
     return cell;
 }
@@ -797,6 +993,7 @@ typedef NS_ENUM(NSInteger, COSection) {
 - (void)tableView:(UITableView *)tableView didSelectRowAtIndexPath:(NSIndexPath *)indexPath
 {
     [tableView deselectRowAtIndexPath:indexPath animated:YES];
+    if (_importBusy && indexPath.section != COSectionDanger && indexPath.section != COSectionStatus) return;
     NSArray *characters = _settings[COSettingsKeyCharacters];
 
     switch (indexPath.section) {
@@ -812,14 +1009,19 @@ typedef NS_ENUM(NSInteger, COSection) {
                 [_tableView reloadData];
             } else if (indexPath.row == (NSInteger)characters.count) {
                 [self pickFromPhotos];
-            } else {
+            } else if (indexPath.row == (NSInteger)characters.count + 1) {
                 [self pickFromFiles];
+            } else {
+                [self pickCharacterBackup];
             }
             break;
         case COSectionDisplay:
             if (indexPath.row == 6) {
                 [self resetPosition];
             }
+            break;
+        case COSectionSelected:
+            [self selectedActionAtIndex:indexPath];
             break;
         case COSectionDanger:
             [self safeStop];

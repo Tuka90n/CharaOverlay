@@ -1,14 +1,15 @@
 //
 //  COStore.mm
-//  CharaOverlay
+//  CharaOverlay2
 //
-//  New code for CharaOverlay; not part of TrollSpeed.
+//  New code for CharaOverlay2; not part of TrollSpeed.
 //
 
 #import <notify.h>
 #import <sys/stat.h>
 #import <string.h>
 #import <unistd.h>
+#import <stdio.h>
 #import <ImageIO/ImageIO.h>
 
 #import "COStore.h"
@@ -45,15 +46,94 @@ static void COEnsureDirectory(NSString *path)
     COFixOwnershipAndMode(path, 0755);
 }
 
+
+#if !TARGET_OS_SIMULATOR
+/// First-launch migration from the legacy app (キャラ常駐 /
+/// app.charaoverlay.troll, data in /var/mobile/Library/CharaOverlay).
+/// Runs only when this app has no settings.plist yet and the legacy
+/// settings exist. Character images are copied first and settings are
+/// written last, so a failed copy leaves no new settings behind and
+/// the next launch retries. Legacy data is only read, never modified
+/// or deleted. The copied settings start with the master visible
+/// switch OFF so the old and new overlays do not show at the same
+/// time; per-character visibility/position/speed etc. are preserved.
+/// Existing new-app settings are never overwritten.
+static void COMigrateLegacyDataIfNeeded(void)
+{
+    NSString *newDirectory = @"/var/mobile/Library/CharaOverlay2";
+    NSString *newSettingsPath = [newDirectory stringByAppendingPathComponent:@"settings.plist"];
+    NSFileManager *fm = [NSFileManager defaultManager];
+    if ([fm fileExistsAtPath:newSettingsPath]) {
+        return;
+    }
+    NSString *legacyDirectory = @"/var/mobile/Library/CharaOverlay";
+    NSString *legacySettingsPath = [legacyDirectory stringByAppendingPathComponent:@"settings.plist"];
+    NSDictionary *legacySettings = [NSDictionary dictionaryWithContentsOfFile:legacySettingsPath];
+    if (![legacySettings isKindOfClass:[NSDictionary class]]) {
+        return;
+    }
+    COEnsureDirectory(newDirectory);
+    NSString *newCharacters = [newDirectory stringByAppendingPathComponent:@"characters"];
+    COEnsureDirectory(newCharacters);
+    NSString *legacyCharacters = [legacyDirectory stringByAppendingPathComponent:@"characters"];
+    BOOL legacyIsDirectory = NO;
+    if ([fm fileExistsAtPath:legacyCharacters isDirectory:&legacyIsDirectory] && legacyIsDirectory) {
+        NSArray<NSString *> *names = [fm contentsOfDirectoryAtPath:legacyCharacters error:nil];
+        if (names == nil) {
+            return; // Cannot list legacy images; retry on next launch.
+        }
+        for (NSString *name in names) {
+            NSString *source = [legacyCharacters stringByAppendingPathComponent:name];
+            BOOL isDirectory = NO;
+            if (![fm fileExistsAtPath:source isDirectory:&isDirectory] || isDirectory) {
+                continue;
+            }
+            NSString *destination = [newCharacters stringByAppendingPathComponent:[name lastPathComponent]];
+            NSDictionary *sourceAttributes = [fm attributesOfItemAtPath:source error:nil];
+            NSDictionary *destinationAttributes = [fm attributesOfItemAtPath:destination error:nil];
+            if (destinationAttributes != nil &&
+                [destinationAttributes[NSFileSize] isEqualToNumber:sourceAttributes[NSFileSize]]) {
+                COFixOwnershipAndMode(destination, 0644);
+                continue; // Already copied by an earlier attempt.
+            }
+            NSString *temporary = [destination stringByAppendingFormat:@".migrating-%@",
+                                   [[NSUUID UUID] UUIDString]];
+            if (![fm copyItemAtPath:source toPath:temporary error:nil]) {
+                [fm removeItemAtPath:temporary error:nil];
+                return; // Settings not written yet; retry on next launch.
+            }
+            COFixOwnershipAndMode(temporary, 0644);
+            if (rename([temporary fileSystemRepresentation],
+                       [destination fileSystemRepresentation]) != 0) {
+                [fm removeItemAtPath:temporary error:nil];
+                return;
+            }
+            COFixOwnershipAndMode(destination, 0644);
+        }
+    }
+    NSMutableDictionary *migrated = [legacySettings mutableCopy];
+    migrated[COSettingsKeyVisible] = @NO;
+    if ([migrated writeToFile:newSettingsPath atomically:YES]) {
+        COFixOwnershipAndMode(newSettingsPath, 0644);
+    }
+}
+#endif
+
 NSString *COSharedDirectoryPath(void)
 {
 #if TARGET_OS_SIMULATOR
     NSString *library = [NSSearchPathForDirectoriesInDomains(NSLibraryDirectory, NSUserDomainMask, YES) firstObject];
-    NSString *path = [library stringByAppendingPathComponent:@"CharaOverlay"];
+    NSString *path = [library stringByAppendingPathComponent:@"CharaOverlay2"];
 #else
-    NSString *path = @"/var/mobile/Library/CharaOverlay";
+    NSString *path = @"/var/mobile/Library/CharaOverlay2";
 #endif
     COEnsureDirectory(path);
+#if !TARGET_OS_SIMULATOR
+    static dispatch_once_t migrationOnce;
+    dispatch_once(&migrationOnce, ^{
+        COMigrateLegacyDataIfNeeded();
+    });
+#endif
     return path;
 }
 
@@ -139,6 +219,17 @@ NSMutableDictionary *COLoadSettings(void)
         character[@"gifSpeed"] = @(MAX(0.25, MIN(3.0, gifSpeed)));
         double gifLoopWait = [character[@"gifLoopWait"] doubleValue];
         character[@"gifLoopWait"] = @(MAX(0.0, MIN(10.0, gifLoopWait)));
+        // v1.3.3: optional display FPS limit; existing records retain 20 fps.
+        // 0 is an explicitly chosen still-image mode. Missing is not zero.
+        id fpsSetting = character[@"gifFPS"];
+        NSInteger fps = 20;
+        if ([fpsSetting isKindOfClass:[NSNumber class]]) {
+            NSInteger requested = [fpsSetting integerValue];
+            if (requested == 0 || requested == 15 || requested == 20 || requested == 30) {
+                fps = requested;
+            }
+        }
+        character[@"gifFPS"] = @(fps);
         // v1.3.1: hold frame 0 (instead of the last frame) during loop wait.
         if (character[@"gifLoopWaitFirstFrame"] == nil) {
             character[@"gifLoopWaitFirstFrame"] = @NO;

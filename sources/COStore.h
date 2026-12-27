@@ -1,10 +1,10 @@
 //
 //  COStore.h
-//  CharaOverlay
+//  CharaOverlay2
 //
 //  Shared settings / character storage used by both the settings app
 //  (running as mobile) and the HUD overlay process (running as root).
-//  New code for CharaOverlay; not part of TrollSpeed.
+//  New code for CharaOverlay2; not part of TrollSpeed.
 //
 
 #import <UIKit/UIKit.h>
@@ -22,7 +22,7 @@ extern NSString * const COSettingsKeyCenterXRatio;
 extern NSString * const COSettingsKeyCenterYRatio;
 
 /// Directory both processes can access. On device this is
-/// /var/mobile/Library/CharaOverlay (the app has the no-sandbox and
+/// /var/mobile/Library/CharaOverlay2 (the app has the no-sandbox and
 /// platform-application entitlements inherited from TrollSpeed, and the
 /// HUD process runs as root). In the simulator it is inside the app
 /// container. The directory is created on demand with mode 0755 and,
