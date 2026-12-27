@@ -164,3 +164,5 @@ v1.3.2: ロック解除後にキャラが消えたままになる問題への自
 LiveWallpaperLoop v1.0.0: Live Photo壁紙の動画差し替え＋ループ常駐。
 
 v1.3.3 (11): Dots改善パッチ（GIF逐次描画・FPS上限・画像取り込み制限・設定UI・キャラ単体バックアップ）を適用し、旧アプリと共存できる「キャラ常駐2」（bundle ID `app.charaoverlay2.troll`、保存先 `/var/mobile/Library/CharaOverlay2`）として分離。初回起動時に旧データをコピー移行（マスター表示OFF開始）。
+
+ビルド再実行（pushでActionsが起動しなかったため）。
