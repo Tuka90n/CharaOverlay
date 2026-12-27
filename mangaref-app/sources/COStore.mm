@@ -156,6 +156,24 @@ NSMutableDictionary *COLoadSettings(void)
         [normalized addObject:character];
     }
     settings[COSettingsKeyCharacters] = normalized;
+    // Normalize the MangaRef-only keys too: a stored value of the wrong
+    // type (or an out-of-range grid type) must not crash table reloads.
+    NSMutableArray *colors = [NSMutableArray array];
+    if ([settings[COSettingsKeyPaletteColors] isKindOfClass:[NSArray class]]) {
+        for (id color in settings[COSettingsKeyPaletteColors]) {
+            if ([color isKindOfClass:[NSString class]] && [(NSString *)color length] == 7) {
+                [colors addObject:color];
+            }
+            if (colors.count >= 12) break;
+        }
+    }
+    settings[COSettingsKeyPaletteColors] = colors;
+    NSInteger gridType = [settings[COSettingsKeyGridType] respondsToSelector:@selector(integerValue)]
+        ? [settings[COSettingsKeyGridType] integerValue] : 0;
+    settings[COSettingsKeyGridType] = @(MAX(0, MIN(2, gridType)));
+    if (![settings[COSettingsKeySelectedCharacterID] isKindOfClass:[NSString class]]) {
+        settings[COSettingsKeySelectedCharacterID] = @"";
+    }
     return settings;
 }
 

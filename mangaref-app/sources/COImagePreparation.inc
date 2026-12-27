@@ -85,13 +85,22 @@ static NSData *COPrepareSelectedImage(NSData *input, BOOL *gifOut, NSString **wh
         (__bridge NSString *)kCGImageSourceCreateThumbnailFromImageAlways: @YES,
         (__bridge NSString *)kCGImageSourceCreateThumbnailWithTransform: @YES,
         (__bridge NSString *)kCGImageSourceShouldCacheImmediately: @YES,
-        (__bridge NSString *)kCGImageSourceThumbnailMaxPixelSize: @1600
+        (__bridge NSString *)kCGImageSourceThumbnailMaxPixelSize: @1024
     };
     CGImageRef cg = CGImageSourceCreateThumbnailAtIndex(src, 0, (__bridge CFDictionaryRef)thumbnail);
     CFRelease(src);
     if (!cg) { *why = @"先頭画像を読み取れませんでした。"; return nil; }
     // MangaRef is still-image only: a GIF contributes its first frame as PNG.
-    NSData *out = UIImagePNGRepresentation([UIImage imageWithCGImage:cg]);
+    // Encode with ImageIO on this worker queue instead of UIKit's
+    // UIImagePNGRepresentation, which is main-thread-oriented API.
+    NSMutableData *out = [NSMutableData data];
+    CGImageDestinationRef dest = CGImageDestinationCreateWithData(
+        (__bridge CFMutableDataRef)out, (__bridge CFStringRef)UTTypePNG.identifier, 1, NULL);
+    if (dest) {
+        CGImageDestinationAddImage(dest, cg, NULL);
+        if (!CGImageDestinationFinalize(dest)) [out setLength:0];
+        CFRelease(dest);
+    }
     CGImageRelease(cg);
     if (!out.length) { *why = @"透過PNGへの変換に失敗しました。"; return nil; }
     *gifOut = NO;

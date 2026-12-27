@@ -19,6 +19,28 @@
 
 static BOOL COShouldToggleHUDAfterLaunch = NO;
 
+// Import diagnostic log: each stage is appended and fsynced synchronously,
+// so if the app dies mid-import the last completed stage survives and can
+// be shown (in plain Japanese) on the next launch for a screenshot.
+static NSString *COImportLogPath(void) {
+    return [COSharedDirectoryPath() stringByAppendingPathComponent:@"import-diagnostic.log"];
+}
+static void COImportLogReset(NSString *firstStage) {
+    NSString *line = [firstStage stringByAppendingString:@"\n"];
+    [line writeToFile:COImportLogPath() atomically:NO encoding:NSUTF8StringEncoding error:NULL];
+    NSFileHandle *h = [NSFileHandle fileHandleForWritingAtPath:COImportLogPath()];
+    [h synchronizeFile]; [h closeFile];
+}
+static void COImportLogStage(NSString *stage) {
+    NSString *path = COImportLogPath();
+    NSFileHandle *h = [NSFileHandle fileHandleForWritingAtPath:path];
+    if (!h) { COImportLogReset(stage); return; }
+    [h seekToEndOfFile];
+    [h writeData:[[stage stringByAppendingString:@"\n"] dataUsingEncoding:NSUTF8StringEncoding]];
+    [h synchronizeFile];
+    [h closeFile];
+}
+
 typedef NS_ENUM(NSInteger, COSection) {
     COSectionStatus = 0,
     COSectionCharacters,
@@ -104,6 +126,26 @@ typedef NS_ENUM(NSInteger, COSection) {
 - (void)viewDidAppear:(BOOL)animated
 {
     [super viewDidAppear:animated];
+    static BOOL diagnosticShown = NO;
+    if (!diagnosticShown) {
+        diagnosticShown = YES;
+        NSString *log = [NSString stringWithContentsOfFile:COImportLogPath()
+                                                  encoding:NSUTF8StringEncoding error:NULL];
+        NSArray<NSString *> *lines = [log componentsSeparatedByString:@"\n"];
+        NSString *last = nil;
+        for (NSString *line in lines) if (line.length) last = line;
+        BOOL finished = !last || [last hasPrefix:@"完了"] || [last hasPrefix:@"失敗"] ||
+                        [last hasPrefix:@"キャンセル"];
+        if (!finished) {
+            // Clear first so the same report is not shown again; the text
+            // stays visible in this alert for a screenshot.
+            [@"" writeToFile:COImportLogPath() atomically:NO
+                    encoding:NSUTF8StringEncoding error:NULL];
+            [self showAlertWithTitle:@"前回の登録が途中で終わりました"
+                             message:[NSString stringWithFormat:
+                @"最後に進んでいたところ:\n「%@」\n\nこの画面をスクリーンショットで送ってください。", last]];
+        }
+    }
     if (COShouldToggleHUDAfterLaunch) {
         COShouldToggleHUDAfterLaunch = NO;
         [self toggleHUD];
@@ -220,10 +262,21 @@ typedef NS_ENUM(NSInteger, COSection) {
         @autoreleasepool {
             NSString *why = priorError;
             BOOL gif = NO;
-            NSData *stored = why ? nil : COPrepareSelectedImage(input, &gif, &why);
+            NSData *stored = nil;
+            if (!why) {
+                COImportLogStage([NSString stringWithFormat:@"画像の変換を始めた（%luバイト）",
+                                  (unsigned long)input.length]);
+                @try {
+                    stored = COPrepareSelectedImage(input, &gif, &why);
+                } @catch (NSException *exception) {
+                    why = exception.reason ?: @"画像の変換でエラーになりました。";
+                }
+                COImportLogStage(stored ? @"画像の変換が終わった" : @"失敗：画像の変換");
+            }
             dispatch_async(dispatch_get_main_queue(), ^{
                 [self endImageImport];
                 if (!stored) {
+                    COImportLogStage([NSString stringWithFormat:@"失敗：%@", why ?: @"画像を読み込めませんでした。"]);
                     [self showAlertWithTitle:@"登録しませんでした" message:why ?: @"画像を読み込めませんでした。"];
                     return;
                 }
@@ -238,7 +291,9 @@ typedef NS_ENUM(NSInteger, COSection) {
 - (void)picker:(PHPickerViewController *)picker didFinishPicking:(NSArray<PHPickerResult *> *)results
 {
     PHPickerResult *result = results.firstObject;
+    COImportLogReset(result ? @"写真を選んだ" : @"キャンセル：写真を選ばなかった");
     [picker dismissViewControllerAnimated:YES completion:^{
+        COImportLogStage(@"写真の画面を閉じた");
         if (!result || ![self beginImageImport]) return;
         @try {
             NSItemProvider *provider = result.itemProvider;
@@ -252,23 +307,38 @@ typedef NS_ENUM(NSInteger, COSection) {
                     if ([[UTType typeWithIdentifier:candidate] conformsToType:UTTypeImage]) { uti = candidate; break; }
                 }
             }
+            COImportLogStage([NSString stringWithFormat:@"画像の種類を確認した（%@）", uti ?: @"不明"]);
             NSString *name = provider.suggestedName.stringByDeletingPathExtension;
             if (!uti) {
                 [self prepareImageData:nil suggestedName:nil
                              readError:@"写真の形式に対応していません。『ファイル』に保存した画像からも登録できます。"];
                 return;
             }
+            COImportLogStage(@"画像データの読み出しを始めた");
             [provider loadFileRepresentationForTypeIdentifier:uti completionHandler:^(NSURL *url, NSError *error) {
                 @autoreleasepool {
+                    COImportLogStage(url ? @"画像ファイルを受け取った" : @"画像ファイルを受け取れなかったので別の方法を試す");
                     // This provider URL expires when its callback returns. Consume it here, under the byte cap.
                     NSString *why = nil;
-                    NSData *bytes = url ? COReadSelectedImageFile(url, &why) : nil;
+                    NSData *bytes = nil;
+                    @try {
+                        bytes = url ? COReadSelectedImageFile(url, &why) : nil;
+                    } @catch (NSException *exception) {
+                        why = exception.reason ?: @"画像ファイルを読み出せませんでした。";
+                    }
+                    if (url) COImportLogStage([NSString stringWithFormat:@"画像データを読み出した（%luバイト）",
+                                               (unsigned long)bytes.length]);
                     if (url) { [self prepareImageData:bytes suggestedName:name readError:why]; return; }
                     // Fall back to the data representation before giving up.
                     [provider loadDataRepresentationForTypeIdentifier:uti
                                                     completionHandler:^(NSData *data, NSError *dataError) {
                         @autoreleasepool {
-                            if (data.length > 0) {
+                            COImportLogStage([NSString stringWithFormat:@"別の方法で画像データを受け取った（%luバイト）",
+                                              (unsigned long)data.length]);
+                            if (data.length > 24 * 1024 * 1024) {
+                                [self prepareImageData:nil suggestedName:nil
+                                             readError:@"画像は24 MiB以下にしてください。"];
+                            } else if (data.length > 0) {
                                 [self prepareImageData:data suggestedName:name readError:nil];
                             } else {
                                 [self prepareImageData:nil suggestedName:nil
@@ -305,6 +375,7 @@ typedef NS_ENUM(NSInteger, COSection) {
 
 - (void)documentPicker:(UIDocumentPickerViewController *)controller didPickDocumentsAtURLs:(NSArray<NSURL *> *)urls {
     NSURL *url = urls.firstObject;
+    COImportLogReset(url ? @"ファイルを選んだ" : @"キャンセル：ファイルを選ばなかった");
     if (!url || ![self beginImageImport]) return;
     dispatch_async([self imageWorkQueue], ^{
         BOOL scoped = [url startAccessingSecurityScopedResource];
@@ -324,14 +395,18 @@ typedef NS_ENUM(NSInteger, COSection) {
 }
 
 - (void)nameAndRegisterImage:(NSData *)data gif:(BOOL)isGIF suggestion:(NSString *)suggestion metadata:(NSDictionary *)metadata {
+    COImportLogStage(@"名前入力の画面を出す直前");
     NSString *name = CORegularName(suggestion, [NSString stringWithFormat:@"資料%lu",
         (unsigned long)[_settings[COSettingsKeyCharacters] count] + 1]);
     UIAlertController *alert = [UIAlertController alertControllerWithTitle:@"資料を登録" message:nil
                                                            preferredStyle:UIAlertControllerStyleAlert];
     [alert addTextFieldWithConfigurationHandler:^(UITextField *f){ f.text = name; f.clearButtonMode = UITextFieldViewModeWhileEditing; }];
-    [alert addAction:[UIAlertAction actionWithTitle:@"キャンセル" style:UIAlertActionStyleCancel handler:nil]];
+    [alert addAction:[UIAlertAction actionWithTitle:@"キャンセル" style:UIAlertActionStyleCancel handler:^(UIAlertAction *a){
+        COImportLogStage(@"キャンセル：名前入力でやめた");
+    }]];
     __weak UIAlertController *dialog = alert;
     [alert addAction:[UIAlertAction actionWithTitle:@"登録" style:UIAlertActionStyleDefault handler:^(UIAlertAction *a){
+        COImportLogStage(@"登録ボタンを押した");
         NSString *finalName = CORegularName(dialog.textFields.firstObject.text, name);
         if (![self beginImageImport]) return;
         NSString *uuid = NSUUID.UUID.UUIDString;
@@ -367,11 +442,15 @@ typedef NS_ENUM(NSInteger, COSection) {
                     return;
                 }
                 self->_settings = settings;
+                COImportLogStage(@"設定を保存した");
                 [self->_tableView reloadData];
+                COImportLogStage(@"完了：資料を登録した");
             });
         });
     }]];
-    [self presentViewController:alert animated:YES completion:nil];
+    [self presentViewController:alert animated:YES completion:^{
+        COImportLogStage(@"名前入力の画面を出した");
+    }];
 }
 
 - (void)showAlertWithTitle:(NSString *)title message:(NSString *)message
@@ -932,7 +1011,7 @@ typedef NS_ENUM(NSInteger, COSection) {
         case COSectionSelected: {
             NSDictionary *c = [self selectedCharacterEntry];
             NSArray *titles = @[@"プレビュー", @"名前を変更", @"配置"];
-            cell.textLabel.text = titles[indexPath.row];
+            cell.textLabel.text = indexPath.row < (NSInteger)titles.count ? titles[indexPath.row] : @"";
             if (indexPath.row == 0) cell.detailTextLabel.text = @"静止画";
             if (indexPath.row == 1) cell.detailTextLabel.text = c[@"name"];
             cell.accessoryType = UITableViewCellAccessoryDisclosureIndicator;
@@ -979,7 +1058,8 @@ typedef NS_ENUM(NSInteger, COSection) {
              forControlEvents:UIControlEventValueChanged];
                 cell.accessoryView = sw;
             } else if (indexPath.row <= (NSInteger)colors.count) {
-                NSString *hex = colors[indexPath.row - 1];
+                id rawHex = colors[indexPath.row - 1];
+                NSString *hex = [rawHex isKindOfClass:NSString.class] ? rawHex : @"#000000";
                 cell.textLabel.text = hex;
                 UIView *swatch = [[UIView alloc] initWithFrame:CGRectMake(0, 0, 28, 28)];
                 unsigned int v = 0;
