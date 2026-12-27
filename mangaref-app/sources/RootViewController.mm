@@ -8,7 +8,6 @@
 //
 
 #import <notify.h>
-#import <Photos/Photos.h>
 #import <PhotosUI/PhotosUI.h>
 #import <UniformTypeIdentifiers/UniformTypeIdentifiers.h>
 
@@ -171,14 +170,27 @@ typedef NS_ENUM(NSInteger, COSection) {
 - (void)pickFromPhotos
 {
     if (_importBusy || self.presentedViewController) return;
-    PHPickerConfiguration *configuration =
-        [[PHPickerConfiguration alloc] initWithPhotoLibrary:[PHPhotoLibrary sharedPhotoLibrary]];
-    configuration.selectionLimit = 1;
-    configuration.preferredAssetRepresentationMode = PHPickerConfigurationAssetRepresentationModeCurrent;
-    configuration.filter = [PHPickerFilter imagesFilter];
-    PHPickerViewController *picker = [[PHPickerViewController alloc] initWithConfiguration:configuration];
-    picker.delegate = self;
-    [self presentViewController:picker animated:YES completion:nil];
+    // Use the plain out-of-process picker configuration. The
+    // initWithPhotoLibrary: variant makes results Photos-backed and the
+    // follow-up PHAsset fetch is a photo-library read, which needs TCC
+    // authorization this app has never requested; on a fresh install
+    // (new bundle ID, authorization not determined) that path crashed
+    // deterministically on device in v1.0.0. The plain configuration
+    // needs no photo-library permission at all: the system picker hands
+    // back only the chosen item through its NSItemProvider.
+    @try {
+        PHPickerConfiguration *configuration = [[PHPickerConfiguration alloc] init];
+        configuration.selectionLimit = 1;
+        configuration.preferredAssetRepresentationMode = PHPickerConfigurationAssetRepresentationModeCurrent;
+        configuration.filter = [PHPickerFilter imagesFilter];
+        PHPickerViewController *picker = [[PHPickerViewController alloc] initWithConfiguration:configuration];
+        picker.delegate = self;
+        [self presentViewController:picker animated:YES completion:nil];
+    } @catch (NSException *exception) {
+        [self showAlertWithTitle:@"写真を開けませんでした"
+                         message:[NSString stringWithFormat:@"%@\n『ファイルから登録』もお試しください。",
+                                  exception.reason ?: @"不明なエラーです。"]];
+    }
 }
 
 - (BOOL)beginImageImport {
@@ -221,75 +233,56 @@ typedef NS_ENUM(NSInteger, COSection) {
     });
 }
 
-// Only the system-selected PhotoKit asset is read; no Photos library scan or network request.
-- (void)loadSelectedAsset:(NSString *)identifier suggestion:(NSString *)suggestion fallbackError:(NSString *)failure {
-    if (!identifier.length) { [self prepareImageData:nil suggestedName:nil readError:failure]; return; }
-    dispatch_async([self imageWorkQueue], ^{
-        PHAsset *asset = [PHAsset fetchAssetsWithLocalIdentifiers:@[identifier] options:nil].firstObject;
-        PHAssetResource *resource = nil;
-        for (PHAssetResource *r in (asset ? [PHAssetResource assetResourcesForAsset:asset] : @[])) {
-            if (r.type == PHAssetResourceTypePhoto || r.type == PHAssetResourceTypeFullSizePhoto) { resource = r; break; }
-        }
-        if (!resource) { [self prepareImageData:nil suggestedName:nil readError:failure]; return; }
-        PHAssetResourceManager *manager = [PHAssetResourceManager defaultManager];
-        PHAssetResourceRequestOptions *options = [PHAssetResourceRequestOptions new];
-        options.networkAccessAllowed = NO;
-        NSMutableData *bytes = [NSMutableData data];
-        __block BOOL exceeded = NO;
-        __block PHAssetResourceDataRequestID request = PHInvalidAssetResourceDataRequestID;
-        PHAssetResourceDataRequestID assigned = [manager requestDataForAssetResource:resource options:options
-            dataReceivedHandler:^(NSData *chunk) {
-                PHAssetResourceDataRequestID cancel = PHInvalidAssetResourceDataRequestID;
-                @synchronized (bytes) {
-                    if (exceeded) return;
-                    if (chunk.length > CO_IMPORT_MAX_BYTES - bytes.length) { exceeded = YES; cancel = request; }
-                    else [bytes appendData:chunk];
-                }
-                if (cancel != PHInvalidAssetResourceDataRequestID) [manager cancelDataRequest:cancel];
-            } completionHandler:^(NSError *error) {
-                BOOL tooLarge;
-                @synchronized (bytes) { tooLarge = exceeded; }
-                NSString *why = tooLarge ? @"画像は24 MiB以下にしてください。" :
-                    (error ? @"写真を読み出せませんでした。『ファイル』に保存した画像からも登録できます。" : nil);
-                [self prepareImageData:why ? nil : bytes suggestedName:suggestion readError:why];
-            }];
-        BOOL cancel;
-        @synchronized (bytes) { request = assigned; cancel = exceeded; }
-        if (cancel) [manager cancelDataRequest:assigned];
-    });
-}
-
+// The picker is not Photos-backed, so the chosen image arrives only
+// through the result's NSItemProvider; no photo-library access happens.
 - (void)picker:(PHPickerViewController *)picker didFinishPicking:(NSArray<PHPickerResult *> *)results
 {
     PHPickerResult *result = results.firstObject;
     [picker dismissViewControllerAnimated:YES completion:^{
         if (!result || ![self beginImageImport]) return;
-        NSItemProvider *provider = result.itemProvider;
-        NSArray *registered = provider.registeredTypeIdentifiers;
-        NSString *uti = nil;
-        for (UTType *candidate in @[UTTypeGIF, UTTypePNG, UTTypeJPEG, UTTypeHEIC, UTTypeHEIF]) {
-            if ([registered containsObject:candidate.identifier]) { uti = candidate.identifier; break; }
-        }
-        if (!uti) {
-            for (NSString *candidate in registered) {
-                if ([[UTType typeWithIdentifier:candidate] conformsToType:UTTypeImage]) { uti = candidate; break; }
+        @try {
+            NSItemProvider *provider = result.itemProvider;
+            NSArray *registered = provider.registeredTypeIdentifiers;
+            NSString *uti = nil;
+            for (UTType *candidate in @[UTTypeGIF, UTTypePNG, UTTypeJPEG, UTTypeHEIC, UTTypeHEIF]) {
+                if ([registered containsObject:candidate.identifier]) { uti = candidate.identifier; break; }
             }
-        }
-        NSString *name = provider.suggestedName.stringByDeletingPathExtension;
-        if (!uti) {
-            [self loadSelectedAsset:result.assetIdentifier suggestion:name fallbackError:@"写真の形式に対応していません。"];
-            return;
-        }
-        [provider loadFileRepresentationForTypeIdentifier:uti completionHandler:^(NSURL *url, NSError *error) {
-            @autoreleasepool {
-                // This provider URL expires when its callback returns. Consume it here, under the byte cap.
-                NSString *why = nil;
-                NSData *bytes = url ? COReadSelectedImageFile(url, &why) : nil;
-                if (url) { [self prepareImageData:bytes suggestedName:name readError:why]; return; }
-                [self loadSelectedAsset:result.assetIdentifier suggestion:name
-                          fallbackError:@"写真を読み出せませんでした。ファイルに保存してから登録してください。"];
+            if (!uti) {
+                for (NSString *candidate in registered) {
+                    if ([[UTType typeWithIdentifier:candidate] conformsToType:UTTypeImage]) { uti = candidate; break; }
+                }
             }
-        }];
+            NSString *name = provider.suggestedName.stringByDeletingPathExtension;
+            if (!uti) {
+                [self prepareImageData:nil suggestedName:nil
+                             readError:@"写真の形式に対応していません。『ファイル』に保存した画像からも登録できます。"];
+                return;
+            }
+            [provider loadFileRepresentationForTypeIdentifier:uti completionHandler:^(NSURL *url, NSError *error) {
+                @autoreleasepool {
+                    // This provider URL expires when its callback returns. Consume it here, under the byte cap.
+                    NSString *why = nil;
+                    NSData *bytes = url ? COReadSelectedImageFile(url, &why) : nil;
+                    if (url) { [self prepareImageData:bytes suggestedName:name readError:why]; return; }
+                    // Fall back to the data representation before giving up.
+                    [provider loadDataRepresentationForTypeIdentifier:uti
+                                                    completionHandler:^(NSData *data, NSError *dataError) {
+                        @autoreleasepool {
+                            if (data.length > 0) {
+                                [self prepareImageData:data suggestedName:name readError:nil];
+                            } else {
+                                [self prepareImageData:nil suggestedName:nil
+                                             readError:@"写真を読み出せませんでした。『ファイル』に保存した画像からも登録できます。"];
+                            }
+                        }
+                    }];
+                }
+            }];
+        } @catch (NSException *exception) {
+            [self endImageImport];
+            [self showAlertWithTitle:@"登録しませんでした"
+                             message:exception.reason ?: @"写真を読み込めませんでした。"];
+        }
     }];
 }
 
@@ -298,11 +291,16 @@ typedef NS_ENUM(NSInteger, COSection) {
 {
     if (_importBusy || self.presentedViewController) return;
     // Don't depend on file extension; after selection validate the image's actual content.
-    UIDocumentPickerViewController *picker =
-        [[UIDocumentPickerViewController alloc] initForOpeningContentTypes:@[UTTypeData] asCopy:NO];
-    picker.delegate = self;
-    picker.allowsMultipleSelection = NO;
-    [self presentViewController:picker animated:YES completion:nil];
+    @try {
+        UIDocumentPickerViewController *picker =
+            [[UIDocumentPickerViewController alloc] initForOpeningContentTypes:@[UTTypeData] asCopy:NO];
+        picker.delegate = self;
+        picker.allowsMultipleSelection = NO;
+        [self presentViewController:picker animated:YES completion:nil];
+    } @catch (NSException *exception) {
+        [self showAlertWithTitle:@"ファイルを開けませんでした"
+                         message:exception.reason ?: @"不明なエラーです。"];
+    }
 }
 
 - (void)documentPicker:(UIDocumentPickerViewController *)controller didPickDocumentsAtURLs:(NSArray<NSURL *> *)urls {
