@@ -1,0 +1,39 @@
+name: Build NoVibrate dylib
+
+on:
+  push:
+    branches: [novibrate]
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Build universal dylib (arm64 + arm64e)
+        run: |
+          set -euxo pipefail
+          SDK="$(xcrun --sdk iphoneos --show-sdk-path)"
+          xcrun clang -arch arm64 -arch arm64e \
+            -mios-version-min=15.0 \
+            -isysroot "$SDK" \
+            -dynamiclib -fobjc-arc -O2 \
+            -framework Foundation -framework UIKit -framework CoreHaptics \
+            -install_name @rpath/NoVibrate.dylib \
+            -o NoVibrate.dylib novibrate/NoVibrate.m
+          codesign -f -s - NoVibrate.dylib
+
+      - name: Verify
+        run: |
+          file NoVibrate.dylib
+          lipo -info NoVibrate.dylib
+          otool -L NoVibrate.dylib
+          otool -l NoVibrate.dylib | grep -A 4 LC_BUILD_VERSION
+          codesign -dvvv NoVibrate.dylib
+          shasum -a 256 NoVibrate.dylib
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: NoVibrate-dylib
+          path: NoVibrate.dylib
