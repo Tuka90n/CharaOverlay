@@ -18,6 +18,11 @@
 #import "MainApplication.h"
 #import "RootViewController.h"
 #import "COImagePreparation.inc"
+#import <math.h>
+#import "CODashboardUI.inc"
+#import "COMotionRender.inc"
+#import "COMotionEditor.inc"
+#import "COSceneEditor.inc"
 
 static BOOL COShouldToggleHUDAfterLaunch = NO;
 
@@ -26,6 +31,7 @@ typedef NS_ENUM(NSInteger, COSection) {
     COSectionCharacters,
     COSectionDisplay,
     COSectionSelected,
+    COSectionTools,
     COSectionDanger,
     COSectionAbout,
     COSectionCount,
@@ -33,13 +39,27 @@ typedef NS_ENUM(NSInteger, COSection) {
 
 @interface RootViewController () <UITableViewDataSource, UITableViewDelegate,
                                   PHPickerViewControllerDelegate,
-                                  UIDocumentPickerDelegate>
+                                  UIDocumentPickerDelegate, UISearchBarDelegate>
 - (void)pickCharacterBackup;
 - (void)exportSelectedCharacterBackup;
 @end
 
 @implementation RootViewController {
     UITableView *_tableView;
+    UISegmentedControl *_studioTabs;
+    UISearchBar *_studioSearch;
+    UIStackView *_studioSearchRow;
+    UIButton *_quickVisibility, *_studioSortButton;
+    NSInteger _studioSortMode, _studioCachedSort;
+    NSArray *_studioCachedRows;
+    NSDictionary *_studioCachedSettings;
+    NSString *_studioCachedQuery;
+    UIView *_studioHero, *_studioSide;
+    UIStackView *_studioBody;
+    BOOL _studioWide;
+    UIImageView *_studioHeroImage;
+    UILabel *_studioHeroTitle, *_studioHeroStatus;
+    NSString *_studioHeroPath;
     __weak UIDocumentPickerViewController *_backupPicker;
     NSMutableDictionary *_settings;
     BOOL _hudRunning;
@@ -63,6 +83,8 @@ typedef NS_ENUM(NSInteger, COSection) {
     UILabel *_gifLoopWaitValueLabel;
 }
 
+#include "CODashboardMethods.inc"
+
 + (void)setShouldToggleHUDAfterLaunch:(BOOL)flag
 {
     COShouldToggleHUDAfterLaunch = flag;
@@ -76,12 +98,7 @@ typedef NS_ENUM(NSInteger, COSection) {
 
     _settings = COLoadSettings();
 
-    _tableView = [[UITableView alloc] initWithFrame:self.view.bounds
-                                              style:UITableViewStyleInsetGrouped];
-    _tableView.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
-    _tableView.dataSource = self;
-    _tableView.delegate = self;
-    [self.view addSubview:_tableView];
+    [self installStudioLayout];
     [[NSNotificationCenter defaultCenter] addObserver:self selector:@selector(flushSliderWhenInactive:)
                                                  name:UIApplicationWillResignActiveNotification object:nil];
 
@@ -137,6 +154,7 @@ typedef NS_ENUM(NSInteger, COSection) {
 {
     [self flushSliderChanges];
     _settings = COLoadSettings();
+    [self refreshStudioUI];
     [_tableView reloadData];
 }
 
@@ -153,6 +171,7 @@ typedef NS_ENUM(NSInteger, COSection) {
         dispatch_async(dispatch_get_main_queue(), ^{
             self->_hudRunning = running;
             self->_hudStatusKnown = YES;
+            [self refreshStudioUI];
             [self->_tableView reloadSections:[NSIndexSet indexSetWithIndex:COSectionStatus]
                              withRowAnimation:UITableViewRowAnimationNone];
         });
@@ -380,6 +399,7 @@ typedef NS_ENUM(NSInteger, COSection) {
                     return;
                 }
                 self->_settings = settings;
+                [self refreshStudioUI];
                 [self->_tableView reloadData];
             });
         });
@@ -401,8 +421,15 @@ typedef NS_ENUM(NSInteger, COSection) {
 
 - (void)visibleSwitchChanged:(UISwitch *)sender
 {
-    _settings[COSettingsKeyVisible] = @(sender.isOn);
-    [self saveSettingsAndNotifyHUD];
+    [self flushSliderChanges];
+    NSMutableDictionary *latest = COLoadSettings();
+    latest[COSettingsKeyVisible] = @(sender.isOn);
+    if (!COSaveSettings(latest, NOTIFY_RELOAD_HUD)) {
+        sender.on = [_settings[COSettingsKeyVisible] boolValue];
+        [self showAlertWithTitle:@"保存できませんでした" message:@"元の表示設定を維持しました。"];
+        return;
+    }
+    _settings = latest; [self refreshStudioUI];
 }
 
 - (void)touchThroughSwitchChanged:(UISwitch *)sender
@@ -436,13 +463,9 @@ typedef NS_ENUM(NSInteger, COSection) {
 
 - (void)characterVisibleSwitchChanged:(UISwitch *)sender
 {
-    NSArray *characters = _settings[COSettingsKeyCharacters];
-    if (sender.tag < 0 || sender.tag >= (NSInteger)characters.count) {
-        return;
-    }
-    NSMutableDictionary *character = characters[sender.tag];
-    character[@"visible"] = @(sender.isOn);
-    [self saveSettingsAndNotifyHUD];
+    NSString *uuid = sender.accessibilityIdentifier;
+    if (!uuid.length) return;
+    [self editCharacter:uuid fields:@{@"visible":@(sender.isOn)}];
 }
 
 - (void)sizeSliderChanged:(UISlider *)sender
@@ -515,6 +538,7 @@ typedef NS_ENUM(NSInteger, COSection) {
     [self saveSettingsAndNotifyHUD];
     SetHUDEnabled(NO);
     [self reloadMainButtonState];
+    [self refreshStudioUI];
     [_tableView reloadData];
 }
 
@@ -546,7 +570,7 @@ typedef NS_ENUM(NSInteger, COSection) {
                 [vc->_pendingThumbs removeObject:path];
                 if (!thumb) return;
                 [vc->_smallThumbs setObject:thumb forKey:path cost:96*96*4];
-                NSArray *rows = vc->_settings[COSettingsKeyCharacters];
+                NSArray *rows = [vc studioCharacters];
                 for (NSIndexPath *idx in vc->_tableView.indexPathsForVisibleRows) {
                     if (idx.section == COSectionCharacters && idx.row < (NSInteger)rows.count &&
                         [COImagePathForCharacter(rows[idx.row]) isEqualToString:path]) {
@@ -630,9 +654,10 @@ typedef NS_ENUM(NSInteger, COSection) {
             if (!COSaveSettings(latest, NOTIFY_RELOAD_HUD)) {
                 [self showAlertWithTitle:@"保存できませんでした" message:@"既存の登録は変更していません。"]; return;
             }
-            _settings = latest; [_tableView reloadData]; return;
+            _settings = latest; [self refreshStudioUI]; [_tableView reloadData]; return;
         }
     }
+    _settings = latest; [self refreshStudioUI]; [_tableView reloadData];
 }
 
 - (void)previewCharacter:(NSDictionary *)character {
@@ -724,7 +749,9 @@ typedef NS_ENUM(NSInteger, COSection) {
 
 - (NSString *)tableView:(UITableView *)tableView titleForHeaderInSection:(NSInteger)section
 {
+    if (![self studioShowsSection:section]) return nil;
     switch (section) {
+        case COSectionTools: return @"クリエイト";
         case COSectionStatus: return @"状態";
         case COSectionCharacters: return @"キャラクター";
         case COSectionDisplay: return @"表示設定";
@@ -737,7 +764,9 @@ typedef NS_ENUM(NSInteger, COSection) {
 
 - (NSString *)tableView:(UITableView *)tableView titleForFooterInSection:(NSInteger)section
 {
+    if (![self studioShowsSection:section]) return nil;
     switch (section) {
+        case COSectionTools: return @"連続モーションを透過GIFとして作成し、シーンでキャラ配置をまとめて切り替え。";
         case COSectionCharacters:
             return @"透過PNG/GIFを登録できます。タップで選択（サイズ・透明度の編集対象）、右のスイッチで表示/非表示（複数同時表示可）、左スワイプで削除。GIFはアニメーションしますがバッテリー消費が増えます。";
         case COSectionDisplay:
@@ -751,11 +780,20 @@ typedef NS_ENUM(NSInteger, COSection) {
     }
 }
 
+- (CGFloat)tableView:(UITableView *)tableView heightForHeaderInSection:(NSInteger)section {
+    return [self studioShowsSection:section] && [self tableView:tableView titleForHeaderInSection:section] ? UITableViewAutomaticDimension : CGFLOAT_MIN;
+}
+- (CGFloat)tableView:(UITableView *)tableView heightForFooterInSection:(NSInteger)section {
+    return [self studioShowsSection:section] && [self tableView:tableView titleForFooterInSection:section] ? UITableViewAutomaticDimension : CGFLOAT_MIN;
+}
+
 - (NSInteger)tableView:(UITableView *)tableView numberOfRowsInSection:(NSInteger)section
 {
+    if (![self studioShowsSection:section]) return 0;
     switch (section) {
         case COSectionStatus: return 3;
-        case COSectionCharacters: return [_settings[COSettingsKeyCharacters] count] + 3;
+        case COSectionTools: return 2;
+        case COSectionCharacters: return [self studioCharacters].count + 3;
         case COSectionDisplay: return 7;
         case COSectionSelected: return [self selectedCharacterEntry] ? 5 : 0;
         case COSectionDanger: return 1;
@@ -779,8 +817,13 @@ typedef NS_ENUM(NSInteger, COSection) {
     cell.textLabel.textColor = [UIColor labelColor];
     cell.imageView.image = nil;
     cell.detailTextLabel.text = nil;
-
-    NSArray *characters = _settings[COSettingsKeyCharacters];
+    cell.textLabel.font = [UIFont preferredFontForTextStyle:UIFontTextStyleBody];
+    cell.textLabel.adjustsFontForContentSizeCategory = YES;
+    cell.textLabel.numberOfLines = 2;
+    cell.detailTextLabel.font = [UIFont preferredFontForTextStyle:UIFontTextStyleCaption1];
+    cell.detailTextLabel.adjustsFontForContentSizeCategory = YES;
+    cell.tintColor = COStudioTint();
+    NSArray *characters = [self studioCharacters];
 
     switch (indexPath.section) {
         case COSectionStatus: {
@@ -819,7 +862,7 @@ typedef NS_ENUM(NSInteger, COSection) {
                 }
                 UISwitch *visibleSwitch = [[UISwitch alloc] init];
                 visibleSwitch.on = [character[@"visible"] boolValue];
-                visibleSwitch.tag = indexPath.row;
+                visibleSwitch.accessibilityIdentifier = character[@"id"];
                 [visibleSwitch addTarget:self
                                   action:@selector(characterVisibleSwitchChanged:)
                         forControlEvents:UIControlEventValueChanged];
@@ -941,6 +984,15 @@ typedef NS_ENUM(NSInteger, COSection) {
             } else cell.textLabel.textColor = UIColor.secondaryLabelColor;
             break;
         }
+        case COSectionTools: {
+            BOOL motion = indexPath.row == 0;
+            cell.textLabel.text = motion ? @"モーションスタジオ" : @"シーン・配置編集";
+            cell.imageView.image = [UIImage systemImageNamed:motion?@"film.stack":@"square.3.layers.3d"];
+            cell.detailTextLabel.text = motion?@"連続再生・反転":@"プリセット";
+            cell.accessoryType = UITableViewCellAccessoryDisclosureIndicator;
+            cell.selectionStyle = UITableViewCellSelectionStyleDefault;
+            break;
+        }
         case COSectionDanger: {
             cell.textLabel.text = @"常駐表示を安全に停止";
             cell.textLabel.textColor = [UIColor systemRedColor];
@@ -963,7 +1015,7 @@ typedef NS_ENUM(NSInteger, COSection) {
 - (BOOL)tableView:(UITableView *)tableView canEditRowAtIndexPath:(NSIndexPath *)indexPath
 {
     return indexPath.section == COSectionCharacters &&
-           indexPath.row < (NSInteger)[_settings[COSettingsKeyCharacters] count];
+           indexPath.row < (NSInteger)[self studioCharacters].count;
 }
 
 - (void)tableView:(UITableView *)tableView
@@ -973,19 +1025,40 @@ typedef NS_ENUM(NSInteger, COSection) {
     if (editingStyle != UITableViewCellEditingStyleDelete) {
         return;
     }
-    NSMutableArray *characters = [_settings[COSettingsKeyCharacters] mutableCopy];
-    NSDictionary *character = characters[indexPath.row];
-    NSString *path = COImagePathForCharacter(character);
-    if (path != nil) {
-        [[NSFileManager defaultManager] removeItemAtPath:path error:nil];
-    }
-    [characters removeObjectAtIndex:indexPath.row];
-    _settings[COSettingsKeyCharacters] = characters;
-    if ([character[@"id"] isEqualToString:_settings[COSettingsKeySelectedCharacterID]]) {
-        _settings[COSettingsKeySelectedCharacterID] = [characters firstObject][@"id"] ?: @"";
-    }
-    [self saveSettingsAndNotifyHUD];
-    [_tableView reloadData];
+    NSArray *rows = [self studioCharacters];
+    if (indexPath.row >= (NSInteger)rows.count) return;
+    NSDictionary *target = rows[indexPath.row]; NSString *uuid = target[@"id"];
+    if (!uuid.length) return;
+    UIAlertController *a = [UIAlertController alertControllerWithTitle:@"キャラを削除しますか？"
+        message:@"この登録画像のみ削除します。元の写真・ファイルは残ります。" preferredStyle:UIAlertControllerStyleAlert];
+    [a addAction:[UIAlertAction actionWithTitle:@"キャンセル" style:UIAlertActionStyleCancel handler:nil]];
+    [a addAction:[UIAlertAction actionWithTitle:@"削除" style:UIAlertActionStyleDestructive handler:^(UIAlertAction *action) {
+        [self flushSliderChanges]; NSMutableDictionary *latest = COLoadSettings();
+        NSMutableArray *characters = [latest[COSettingsKeyCharacters] mutableCopy];
+        NSUInteger i = [characters indexOfObjectPassingTest:^BOOL(NSDictionary *c,NSUInteger index,BOOL *stop){return [c[@"id"] isEqualToString:uuid];}];
+        if (i == NSNotFound) return;
+        NSDictionary *record = characters[i]; NSString *path = COImagePathForCharacter(record);
+        // Cleanup only a regular image created for this UUID. Corrupt/stale records
+        // may be removed, but their untrusted path must never delete another file.
+        NSString *file = [record[@"file"] isKindOfClass:NSString.class] ? record[@"file"] : nil;
+        NSString *ext = file.pathExtension.lowercaseString;
+        BOOL validFile = [[NSUUID alloc] initWithUUIDString:uuid] != nil &&
+            ([ext isEqualToString:@"gif"] || [ext isEqualToString:@"png"]) &&
+            [file isEqualToString:[uuid stringByAppendingPathExtension:ext]] &&
+            [path.stringByDeletingLastPathComponent isEqualToString:COCharactersDirectoryPath()];
+        NSNumber *regular = nil, *symlink = nil;
+        NSURL *url = validFile && path ? [NSURL fileURLWithPath:path] : nil;
+        validFile = url && [url getResourceValue:&regular forKey:NSURLIsRegularFileKey error:NULL] &&
+            regular.boolValue && [url getResourceValue:&symlink forKey:NSURLIsSymbolicLinkKey error:NULL] && !symlink.boolValue;
+        [characters removeObjectAtIndex:i]; latest[COSettingsKeyCharacters] = characters;
+        if ([latest[COSettingsKeySelectedCharacterID] isEqualToString:uuid])
+            latest[COSettingsKeySelectedCharacterID] = [characters firstObject][@"id"] ?: @"";
+        if (!COSaveSettings(latest, NOTIFY_RELOAD_HUD)) { [self showAlertWithTitle:@"削除しませんでした" message:@"設定を保存できませんでした。"]; return; }
+        BOOL shared = NO; for (NSDictionary *c in characters) if ([COImagePathForCharacter(c) isEqualToString:path]) shared=YES;
+        if (validFile && !shared) [NSFileManager.defaultManager removeItemAtURL:url error:NULL];
+        self->_settings = latest; [self refreshStudioUI]; [self->_tableView reloadData];
+    }]];
+    [self presentViewController:a animated:YES completion:nil];
 }
 
 #pragma mark - UITableViewDelegate
@@ -994,7 +1067,7 @@ typedef NS_ENUM(NSInteger, COSection) {
 {
     [tableView deselectRowAtIndexPath:indexPath animated:YES];
     if (_importBusy && indexPath.section != COSectionDanger && indexPath.section != COSectionStatus) return;
-    NSArray *characters = _settings[COSettingsKeyCharacters];
+    NSArray *characters = [self studioCharacters];
 
     switch (indexPath.section) {
         case COSectionStatus:
@@ -1004,8 +1077,15 @@ typedef NS_ENUM(NSInteger, COSection) {
             break;
         case COSectionCharacters:
             if (indexPath.row < (NSInteger)characters.count) {
-                _settings[COSettingsKeySelectedCharacterID] = characters[indexPath.row][@"id"];
-                [self saveSettingsAndNotifyHUD];
+                [self flushSliderChanges];
+                NSMutableDictionary *latest = COLoadSettings();
+                NSString *candidate = characters[indexPath.row][@"id"];
+                BOOL found = NO;
+                for (NSDictionary *c in latest[COSettingsKeyCharacters]) if ([c[@"id"] isEqualToString:candidate]) {found=YES;break;}
+                if (!found) { _settings = latest; [_tableView reloadData]; return; }
+                latest[COSettingsKeySelectedCharacterID] = candidate;
+                if (!COSaveSettings(latest, NOTIFY_RELOAD_HUD)) { [self showAlertWithTitle:@"保存できませんでした" message:@"選択を変更しませんでした。"]; return; }
+                _settings = latest; [self refreshStudioUI];
                 [_tableView reloadData];
             } else if (indexPath.row == (NSInteger)characters.count) {
                 [self pickFromPhotos];
@@ -1019,6 +1099,9 @@ typedef NS_ENUM(NSInteger, COSection) {
             if (indexPath.row == 6) {
                 [self resetPosition];
             }
+            break;
+        case COSectionTools:
+            if (indexPath.row == 0) [self openMotionStudio]; else [self openSceneStudio];
             break;
         case COSectionSelected:
             [self selectedActionAtIndex:indexPath];
